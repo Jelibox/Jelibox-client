@@ -24,8 +24,15 @@ export async function api(path, method = 'GET', body, options = {}) {
   let data = {};
   try { data = await res.json(); } catch (e) { /* not JSON */ }
   if (res.status === 401) onSignedOut();
-  if (!res.ok) { const err = new Error(data.error || res.statusText); err.status = res.status; err.data = data; throw err; }
+  if (!res.ok) { const err = new Error(data.error || httpProblem(res)); err.status = res.status; err.data = data; throw err; }
   return data;
+}
+
+// What to say when the answer is not Jelibox's own JSON: over HTTP/2 the status text is empty, and a proxy or tunnel
+// (Cloudflare) answers 524 / 504 / 502 when a request takes too long or the server is busy.
+function httpProblem(res) {
+  if ([502, 504, 524].includes(res.status)) return `The connection was cut (HTTP ${res.status}): the tunnel or proxy in front of Jelibox gives up on a request that takes too long, or the server did not answer. The server may still be working: wait a little and try again.`;
+  return res.statusText || `The server answered with an error (HTTP ${res.status}).`;
 }
 
 export function toast(text) {

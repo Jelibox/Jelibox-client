@@ -260,11 +260,23 @@ function addWorkspace(existing) {
   }
   skip.addEventListener('input', frameNote);
 
+  // Unpacking and reading a big dataset can take minutes: the server does it as a job and the page asks how far it is
+  async function readFolder(body) {
+    const started = await api('scan/start', 'POST', body);
+    for (;;) {
+      const job = await api('jobs/' + started.id);
+      if (job.state === 'error') throw new Error(job.error || 'Could not read the folder.');
+      if (job.state !== 'running') return job.result;
+      say(`${job.text}  (${Math.round(job.seconds)} s)`);
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    }
+  }
+
   async function scan(body) {
     say('Reading the folder ...');
     create.disabled = true;
     try {
-      const sc = await api('scan', 'POST', { ...body, workspace: existing || name.value.trim() || undefined });
+      const sc = await readFolder({ ...body, workspace: existing || name.value.trim() || undefined });
       src.scan = sc;
       if (sc.error) { say(sc.error, 'error'); return; }
       const label = { voc: 'Pascal VOC', yolo: 'YOLO', coco: 'COCO' }[sc.format];

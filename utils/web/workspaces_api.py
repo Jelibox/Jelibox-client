@@ -112,11 +112,13 @@ def routes(guard, jobs, uploads, base_dir):
         await run_in_threadpool(uploads.remove, request.path_params["upload_id"])
         return JSONResponse({"ok": True})
 
-    def source_folder(data, user):
-        """The folder to import from: an upload's staging folder (archives unpacked) or a folder on the server."""
+    def source_folder(data, user, unpack=True, log=None):
+        """The folder to import from: an upload's staging folder (archives unpacked, which can take minutes for a big one:
+        callers that must answer at once pass unpack=False and do it in a job) or a folder on the server."""
         if data.get("upload_id"):
             folder = uploads.check(str(data["upload_id"]), user["name"])
-            uploads.unpack_archives(folder)
+            if unpack:
+                uploads.unpack_archives(folder, log, str(data["upload_id"]))
             return folder
         folder = str(data.get("folder") or "").strip()
         if not folder:
@@ -134,6 +136,27 @@ def routes(guard, jobs, uploads, base_dir):
         except ValueError as exc:
             return fail(str(exc))
 
+    async def scan_start(request):
+        """The same as /api/scan as a job: unpacking and reading a big dataset takes longer than a proxy or tunnel in front
+        of the server waits for an answer (Cloudflare cuts a request after about 100 seconds), so the page polls instead."""
+        user, error = need(request)
+        if error:
+            return error
+        data = await body_of(request)
+        try:
+            source_folder(data, user, unpack=False)                      # a wrong upload id or no folder: answered at once
+        except ValueError as exc:
+            return fail(str(exc))
+
+        def work(job):
+            job.progress(0, 0, "Reading the folder ...")
+            folder = source_folder(data, user, log=lambda text: job.progress(0, 0, text))
+            job.progress(0, 0, "Reading the pictures and annotations ...")
+            return importing.summarize(folder, data.get("workspace") or None)
+
+        job = jobs.start("scan", "Reading the folder", user["name"], work)
+        return JSONResponse(job.public(), status_code=202)
+
     # ---------------------------------------------------------------- import
     def checked_import(data, user):
         """Validate everything the dialog sent; returns the arguments of import_dataset."""
@@ -144,18 +167,14 @@ def routes(guard, jobs, uploads, base_dir):
                 raise ValueError(f"The workspace '{name}' does not exist.")
         else:
             name = wm.sanitize_workspace_name(data.get("name"))
-        folder = source_folder(data, user)
-        summary = importing.summarize(folder, name)
-        if summary["error"]:
-            raise ValueError(summary["error"])
+        source_folder(data, user, unpack=False)                          # cheap checks only: the job reads the folder
         prefix = di.sanitize_filename_prefix(data.get("prefix"))
-        skip = di.sanitize_skip_frames(data.get("skip_frames", di.DEFAULT_SKIP_FRAMES)) if summary["videos"] \
-            else di.DEFAULT_SKIP_FRAMES
+        skip = data.get("skip_frames", di.DEFAULT_SKIP_FRAMES)           # checked by the importer, when there are videos
         classes = None
         raw = [str(c).strip() for c in (data.get("classes") or []) if str(c).strip()]
         if raw and not wm.existing_classes_for_workspace(name):
             classes = wm.parse_classes_input("{" + ", ".join(raw) + "}")
-        return name, folder, prefix, skip, classes
+        return name, prefix, skip, classes
 
     async def import_start(request):
         user, error = need(request)
@@ -163,13 +182,15 @@ def routes(guard, jobs, uploads, base_dir):
             return error
         data = await body_of(request)
         try:
-            name, folder, prefix, skip, classes = await run_in_threadpool(checked_import, data, user)
+            name, prefix, skip, classes = await run_in_threadpool(checked_import, data, user)
         except ValueError as exc:
             return fail(str(exc))
         upload_id = str(data.get("upload_id") or "")
 
         def work(job):
             try:
+                job.progress(0, 0, "Reading the folder ...")
+                folder = source_folder(data, user, log=lambda text: job.progress(0, 0, text))
                 with change_lock:
                     job.progress(0, 0, "Starting the import ...")
                     return di.import_dataset(folder, name, prefix=prefix, classes=classes, skip_frames=skip,
@@ -249,6 +270,7 @@ def routes(guard, jobs, uploads, base_dir):
         Route("/api/uploads/{upload_id}/file", upload_file, methods=["PUT"]),
         Route("/api/uploads/{upload_id}", upload_remove, methods=["DELETE"]),
         Route("/api/scan", scan, methods=["POST"]),
+        Route("/api/scan/start", scan_start, methods=["POST"]),
         Route("/api/import", import_start, methods=["POST"]),
         Route("/api/workspaces/{name}/stats", stats),
         Route("/api/workspaces/{name}", delete_workspace, methods=["DELETE"]),

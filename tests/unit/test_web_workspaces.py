@@ -264,6 +264,87 @@ class UploadTests(FlowBase):
         self.assertEqual((job["result"]["image_count"], job["result"]["instance_name"]), (0, None))
         self.assertTrue(os.path.isfile(os.path.join(self.tmp, "models", "up", "yolo_run", "resume_point.pt")))
 
+    def a_zip_of_a_dataset(self):
+        import io
+        import zipfile
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as z:
+            for i in (1, 2, 3):
+                z.writestr(f"d/img{i}.png", png_bytes((i * 40, 90, 150)))
+                z.writestr(f"d/img{i}.txt", "0 0.5 0.5 0.2 0.2\n")
+            z.writestr("d/classes.txt", "cat\ndog\n")
+        return data.getvalue()
+
+    def test_scan_as_a_job_answers_at_once_and_ends_with_the_same_summary(self):
+        from unittest import mock
+        from utils import archive_support
+        real = archive_support._unzip
+
+        def slow(path, target):
+            time.sleep(0.6)                                  # a big zip: far longer than a tunnel waits for an answer
+            return real(path, target)
+        upload_id = self.upload({"dataset.zip": self.a_zip_of_a_dataset()})
+        with mock.patch.object(archive_support, "_unzip", slow):
+            began = time.time()
+            started = self.post("/api/scan/start", {"upload_id": upload_id})
+            self.assertEqual(started.status_code, 202)
+            self.assertLess(time.time() - began, 0.5, "the request must not wait for the unpacking")
+            job = self.finish(started)
+        self.assertEqual(job["state"], "done", job.get("error"))
+        summary = job["result"]
+        self.assertEqual((summary["images"], summary["format"], summary["classes"]), (3, "yolo", {"cat": 3}))
+        sync = self.post("/api/scan", {"upload_id": upload_id}).json()
+        self.assertEqual(sync["images"], 3, "the same upload read again (its zip is unpacked and gone)")
+
+    def test_scan_as_a_job_reports_what_it_cannot_use_and_wrong_ids(self):
+        upload_id = self.upload({"notes.txt": b"nothing here"})
+        job = self.finish(self.post("/api/scan/start", {"upload_id": upload_id}))
+        self.assertEqual(job["state"], "done")
+        self.assertIn("No images or videos", job["result"]["error"])
+        self.assertEqual(self.post("/api/scan/start", {"upload_id": "0123456789abcdef"}).status_code, 400)
+        self.assertEqual(self.post("/api/scan/start", {}).status_code, 400)
+        self.assertEqual(self.client.post("/api/scan/start", json={}).status_code, 403)
+
+    def test_a_broken_zip_ends_the_scan_job_with_its_message(self):
+        upload_id = self.upload({"bad.zip": b"this is not a zip"})
+        job = self.finish(self.post("/api/scan/start", {"upload_id": upload_id}))
+        self.assertEqual(job["state"], "error")
+        self.assertIn("not a valid zip", job["error"])
+
+    def test_two_scans_of_one_upload_unpack_it_only_once(self):
+        from unittest import mock
+        from utils import archive_support
+        real = archive_support._unzip
+        calls = []
+
+        def slow(path, target):
+            calls.append(path)
+            time.sleep(0.5)
+            return real(path, target)
+        upload_id = self.upload({"dataset.zip": self.a_zip_of_a_dataset()})
+        with mock.patch.object(archive_support, "_unzip", slow):
+            first = self.post("/api/scan/start", {"upload_id": upload_id})
+            second = self.post("/api/scan/start", {"upload_id": upload_id})      # a retry after a cut connection
+            a, b = self.finish(first), self.finish(second)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual((a["result"]["images"], b["result"]["images"], b["result"]["duplicates"]), (3, 3, 0))
+
+    def test_an_import_unpacks_by_itself_and_does_not_need_a_scan_first(self):
+        upload_id = self.upload({"dataset.zip": self.a_zip_of_a_dataset()})
+        started = self.post("/api/import", {"name": "direct", "upload_id": upload_id, "classes": ["cat", "dog"], "skip_frames": 0})
+        self.assertEqual(started.status_code, 202)
+        job = self.finish(started)
+        self.assertEqual(job["state"], "done", job.get("error"))
+        self.assertEqual(job["result"]["image_count"], 3)
+
+    def test_a_broken_zip_ends_the_import_job_not_the_request(self):
+        upload_id = self.upload({"bad.zip": b"nope"})
+        started = self.post("/api/import", {"name": "broken", "upload_id": upload_id})
+        self.assertEqual(started.status_code, 202)
+        job = self.finish(started)
+        self.assertEqual(job["state"], "error")
+        self.assertIn("not a valid zip", job["error"])
+
     def test_a_broken_zip_is_reported(self):
         upload_id = self.upload({"bad.zip": b"this is not a zip"})
         res = self.post("/api/scan", {"upload_id": upload_id})

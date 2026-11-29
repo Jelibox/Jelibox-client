@@ -14,6 +14,7 @@ import secrets
 import shutil
 import string
 import sys
+import threading
 import time
 
 from .. import dataset_import as di
@@ -27,6 +28,8 @@ class Uploads:
     def __init__(self, root):
         self.root = root
         self.owners = {}
+        self.unpacking = {}                     # upload id -> lock: a second request waits instead of unpacking the same zip again
+        self._locks = threading.Lock()
 
     def create(self, user):
         os.makedirs(self.root, exist_ok=True)
@@ -78,10 +81,14 @@ class Uploads:
             except OSError:
                 pass
 
-    def unpack_archives(self, folder):
+    def unpack_archives(self, folder, log=None, upload_id=None):
         """Unpack every .zip / .rar / .7z (split ones too) found in `folder` next to itself, then delete the archive
-        files. Returns how many folders were made."""
-        return len(unpack_all(folder, remove=True))
+        files. Returns how many folders were made. `log(text)` hears what is being unpacked. With an `upload_id` two
+        calls for the same upload never unpack at the same time: the second one waits, then finds nothing left to do."""
+        with self._locks:
+            lock = self.unpacking.setdefault(upload_id, threading.Lock()) if upload_id else threading.Lock()
+        with lock:
+            return len(unpack_all(folder, remove=True, log=log))
 
 
 # ------------------------------------------------------------------ folder browser

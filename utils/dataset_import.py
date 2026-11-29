@@ -683,9 +683,14 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
         raise ValueError("This folder is already inside datasetsInput. Pick the original folder elsewhere on disk.")
 
     prefix = sanitize_filename_prefix(prefix)  # raises ValueError on bad chars
-    skip = sanitize_skip_frames(skip_frames)
+    try:
+        skip, skip_error = sanitize_skip_frames(skip_frames), None
+    except ValueError as exc:                    # only matters when there are videos (the web page sends 0 when it hides the box)
+        skip, skip_error = DEFAULT_SKIP_FRAMES, exc
 
     scan = scan_dataset_folder(source_folder, extra_folders)
+    if skip_error and scan["videos"]:
+        raise skip_error
     if not scan["images"] and not scan["videos"]:
         if not scan["model_folders"]:
             raise ValueError("No images or videos found in that folder (all subfolders were searched).")

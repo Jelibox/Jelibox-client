@@ -132,6 +132,147 @@ class ArchiveTests(Base):
             di.import_dataset(self.src, self.workspace("empty"))
 
 
+class ManyFilesTests(Base):
+    """A big dataset on a slow disk is read with many files open at once: the result must be the same as one by one."""
+
+    def tree(self, root):
+        found = {}
+        for d, _x, files in os.walk(root):
+            for f in files:
+                with open(os.path.join(d, f), "rb") as fh:
+                    found[os.path.relpath(os.path.join(d, f), root)] = fh.read()
+        return found
+
+    def make_voc(self, count=14):
+        names = make_images(self.src, count=count, size=SIZE)
+        for i, name in enumerate(names):
+            voc_xml(os.path.join(self.src, name.replace(".png", ".xml")), name,
+                    [("cat" if i % 2 else "dog", (10, 10, 50, 50)), ("bird", (60, 10, 90, 50))] if i % 3 else [("dog", (5, 5, 40, 40))])
+
+    def make_yolo(self, count=14):
+        make_images(self.src, count=count, size=SIZE)
+        with open(os.path.join(self.src, "classes.txt"), "w") as f:
+            f.write("cat\ndog\nbird\n")
+        for i in range(1, count + 1):
+            with open(os.path.join(self.src, f"img{i}.txt"), "w") as f:
+                f.write(f"{i % 3} 0.5 0.5 0.2 0.2\n{(i + 1) % 3} 0.3 0.3 0.1 0.1\n")
+
+    def import_with(self, ws, parallel, classes=None):
+        old = di.PARALLEL_MIN
+        di.PARALLEL_MIN = 1 if parallel else 10 ** 9
+        calls = []
+        try:
+            result = di.import_dataset(self.src, ws, classes=classes, progress_cb=lambda d, t, text: calls.append((d, t, text)))
+        finally:
+            di.PARALLEL_MIN = old
+        return result, calls
+
+    def same_both_ways(self, make, locked=False):
+        make()
+        results = []
+        for parallel in (False, True):
+            ws = self.workspace(f"{'par' if parallel else 'ser'}{len(self.made)}", ["dog", "cat"] if locked else None)
+            result, calls = self.import_with(ws, parallel)
+            xml = self.tree(os.path.join(ctx.root, "vocdataset", ws))
+            labels = self.tree(os.path.join(ctx.root, "YOLOdataset", ws, "labels"))
+            pictures = sorted(os.listdir(os.path.join(ctx.datasets, result["instance_name"])))
+            results.append(({k: v for k, v in result.items() if k != "instance_name"}, xml, labels, pictures, calls))
+        (r1, x1, l1, p1, c1), (r2, x2, l2, p2, c2) = results
+        self.assertEqual(r1, r2)
+        self.assertEqual((x1, l1, p1), (x2, l2, p2))
+        self.assertTrue(x1 and l1 and p1)
+        return r1, c1, c2
+
+    def test_voc_is_the_same_read_many_at_a_time(self):
+        result, serial, parallel = self.same_both_ways(self.make_voc)
+        self.assertEqual(result["classes"], ["dog", "cat", "bird"])
+        self.assertEqual((result["annotated_count"], result["image_count"]), (14, 14))
+
+    def test_yolo_is_the_same_read_many_at_a_time(self):
+        result, _s, _p = self.same_both_ways(self.make_yolo)
+        self.assertEqual(result["classes"], ["cat", "dog", "bird"])
+
+    def test_a_locked_workspace_skips_the_same_objects_either_way(self):
+        result, _s, _p = self.same_both_ways(self.make_voc, locked=True)
+        self.assertEqual(result["skipped"], {"bird": 9})
+
+    def test_the_progress_ends_at_the_total_and_never_goes_back_while_copying(self):
+        self.make_voc()
+        _r, calls = self.import_with(self.workspace("progress"), True)
+        copying = [d for d, t, text in calls if text.startswith("Copying")]
+        self.assertEqual(copying[-1], 14)
+        self.assertEqual(copying, sorted(copying))
+        self.assertTrue(all(t == calls[-1][1] for d, t, text in calls if text.startswith(("Copying", "Converting", "Reading the annotations"))))
+        self.assertEqual(calls[-1][0], calls[-1][1], "the last report is the end")
+
+    def test_the_pool_keeps_the_order_and_a_stop_from_the_progress_ends_it_early(self):
+        import time
+        self.assertEqual(di._parallel(lambda n: n * 2, range(500), None), [n * 2 for n in range(500)])
+        ran = []
+
+        def slow(n):
+            ran.append(n)
+            time.sleep(0.002)
+            return n
+
+        def stop(done, total, text):
+            if done >= 200:
+                raise KeyboardInterrupt("stop")
+        with self.assertRaises(KeyboardInterrupt):
+            di._parallel(slow, range(3000), stop)
+        self.assertLess(len(ran), 1500, "the waiting tasks were cancelled, not run to the end")
+
+    def test_scan_classes_reports_how_far_it_is(self):
+        self.make_voc(count=450)
+        scan = di.scan_dataset_folder(self.src)
+        seen = []
+        counts = di.scan_classes(scan, "voc", lambda d, t, text: seen.append((d, t)))
+        self.assertEqual(seen[-1], (450, 450))
+        self.assertEqual(sum(counts.values()), 450 * 2 - 150)
+
+    def test_a_pool_that_is_small_is_not_used(self):
+        import threading
+        names = []
+        di._parallel(lambda n: names.append(threading.current_thread().name), range(10), None)
+        self.assertEqual(set(names), {threading.current_thread().name})
+
+    def test_the_listing_says_how_many_files_it_found(self):
+        make_images(self.src, count=3, size=SIZE)
+        for i in range(4100):
+            open(os.path.join(self.src, f"n{i}.txt"), "w").close()
+        seen = []
+        di.scan_dataset_folder(self.src, progress=lambda d, t, text: seen.append(text))
+        self.assertTrue(seen and "found" in seen[-1])
+
+
+class DiskRoomTests(Base):
+    def test_pictures_that_do_not_fit_are_refused_before_anything_is_made(self):
+        make_images(self.src, count=3, size=SIZE)
+        before = sorted(os.listdir(ctx.datasets))
+        with mock.patch.object(di, "_free_bytes", return_value=10 << 20):
+            with self.assertRaises(ValueError) as caught:
+                di.import_dataset(self.src, self.workspace("nospace"))
+        self.assertIn("only 0.0 GB is free", str(caught.exception))
+        self.assertEqual(sorted(os.listdir(ctx.datasets)), before, "no empty dataset folder is left")
+
+    def test_plenty_of_room_imports_as_before(self):
+        make_images(self.src, count=2, size=SIZE)
+        with mock.patch.object(di, "_free_bytes", return_value=500 << 30):
+            self.assertEqual(di.import_dataset(self.src, self.workspace("room"))["image_count"], 2)
+
+    def test_the_size_is_a_sample_times_the_count(self):
+        folder = tempfile.mkdtemp()
+        paths = []
+        for i in range(1000):
+            p = os.path.join(folder, f"{i}.bin")
+            with open(p, "wb") as f:
+                f.write(b"x" * 100)
+            paths.append(p)
+        self.assertEqual(di.estimate_bytes(paths), 100 * 1000)
+        self.assertEqual(di.estimate_bytes([]), 0)
+        self.assertEqual(di.estimate_bytes(["/definitely/missing"]), 0)
+
+
 class ModelFolderTests(Base):
     """A folder with the marker of jelibox-model.json is a saved training run: it goes to models/<workspace>, not into the dataset."""
 

@@ -30,6 +30,7 @@ import os
 import json
 import shutil
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 
 from . import model_bundle, process_guard, workspace_config
 from .workspace_manager import (
@@ -42,6 +43,80 @@ CLASS_LIST_FILENAMES = {"classes.txt", "obj.names"}
 VIDEO_EXTENSIONS = (".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg")
 DEFAULT_SKIP_FRAMES = 10
 MAX_SKIP_FRAMES = 10000
+
+
+# ============================================================
+#  Reading many files at once
+# ============================================================
+# A dataset of a few hundred thousand files, on a disk that answers one file at a time slowly (a network disk such as
+# Kaggle's /kaggle/input, a USB drive), is read in a fraction of the time when many reads are open together: the waiting
+# overlaps. The work per file is small, so threads are enough.
+
+IO_WORKERS = 32
+PARALLEL_MIN = 200                  # fewer items than this: no pool, same code path as before
+PROGRESS_EVERY = 200
+
+
+def _parallel(fn, items, progress=None, text=""):
+    """[fn(item) for item in items], in that order, with many calls running at once. `progress(done, total, text)` is
+    called now and then; whatever it raises (a cancelled job) stops the pool and is passed on."""
+    items = list(items)
+    total = len(items)
+    results = []
+    if total < PARALLEL_MIN:
+        for i, item in enumerate(items, 1):
+            results.append(fn(item))
+            if progress:
+                progress(i, total, text)
+        return results
+    pool = ThreadPoolExecutor(IO_WORKERS)
+    try:
+        for i, result in enumerate(pool.map(fn, items), 1):
+            results.append(result)
+            if progress and (i % PROGRESS_EVERY == 0 or i == total):
+                progress(i, total, text)
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+    return results
+
+
+def _free_bytes(folder):
+    """Free bytes on the disk `folder` lives on (the nearest folder that exists is asked)."""
+    folder = os.path.abspath(folder)
+    while folder and not os.path.exists(folder):
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            break
+        folder = parent
+    try:
+        return shutil.disk_usage(folder).free
+    except OSError:
+        return None
+
+
+def estimate_bytes(paths, sample=300):
+    """About how many bytes the files take: the size of an evenly spread sample times their number (asking a network
+    disk for the size of every one of hundreds of thousands of files would itself take minutes)."""
+    paths = list(paths)
+    if not paths:
+        return 0
+    picked = paths[::max(1, len(paths) // sample)][:sample]
+    sizes = []
+    for p in picked:
+        try:
+            sizes.append(os.path.getsize(p))
+        except OSError:
+            pass
+    return int(sum(sizes) / len(sizes) * len(paths)) if sizes else 0
+
+
+def check_room_for_pictures(paths, destination):
+    """ValueError, before anything is copied, when the pictures clearly do not fit on the disk of `destination`."""
+    need = int(estimate_bytes(paths) * 1.05) + (200 << 20)
+    free = _free_bytes(destination)
+    if free is not None and need > free:
+        raise ValueError(f"The pictures need about {need / 1e9:.1f} GB on this computer's disk but only {free / 1e9:.1f} GB "
+                         f"is free where Jelibox keeps its datasets. Free some space, or move Jelibox to a bigger disk.")
 
 
 # ============================================================
@@ -63,7 +138,7 @@ def _looks_like_coco(path):
     return isinstance(data, dict) and "images" in data and "annotations" in data
 
 
-def scan_dataset_folder(root_folder, extra_folders=()):
+def scan_dataset_folder(root_folder, extra_folders=(), progress=None):
     """
     Recursively scan root_folder (and `extra_folders`: where its archives were unpacked) for images and annotation
     files, wherever they're nested. Returns:
@@ -83,7 +158,11 @@ def scan_dataset_folder(root_folder, extra_folders=()):
     duplicates = 0
     videos = []
 
+    seen = 0
     for path in (p for root in (root_folder, *extra_folders) for p in _walk_files(root)):
+        seen += 1
+        if progress and seen % 2000 == 0:
+            progress(0, 0, f"Listing the files ... {seen:,} found")
         fname = os.path.basename(path)
         base, ext = os.path.splitext(fname)
         ext = ext.lower()
@@ -216,28 +295,31 @@ def _yolo_rows(path):
     return rows
 
 
-def scan_classes(scan, fmt):
+def scan_classes(scan, fmt, progress=None):
     """{class name: number of objects} that importing this scan would bring in (images that have an annotation
-    file only), without writing anything. Used to warn before the import."""
+    file only), without writing anything. Used to warn before the import. The annotation files are read many at a
+    time; `progress(done, total, text)` hears how far it is."""
     counts = {}
     if fmt == "voc":
         from .annotation_io import _parse_voc_objects
-        for base, path in scan["voc"].items():
-            if base not in scan["images"]:
-                continue
+
+        def classes_of(item):
             try:
-                boxes, polygons = _parse_voc_objects(ET.parse(path).getroot())
+                boxes, polygons = _parse_voc_objects(ET.parse(item[1]).getroot())
             except (ET.ParseError, OSError, AttributeError, ValueError):
-                continue
-            for cls in [b[4] for b in boxes] + [p[1] for p in polygons]:
+                return []
+            return [b[4] for b in boxes] + [p[1] for p in polygons]
+        items = [(base, path) for base, path in scan["voc"].items() if base in scan["images"]]
+        for names in _parallel(classes_of, items, progress, "Reading the annotations"):
+            for cls in names:
                 counts[cls] = counts.get(cls, 0) + 1
     elif fmt == "yolo":
         names = _parse_yolo_class_names(scan["yolo_classes_file"])
         per_index = {}
-        for base, path in scan["yolo"].items():
-            if base in scan["images"]:
-                for idx, _nums in _yolo_rows(path):
-                    per_index[idx] = per_index.get(idx, 0) + 1
+        items = [path for base, path in scan["yolo"].items() if base in scan["images"]]
+        for indexes in _parallel(lambda p: [idx for idx, _nums in _yolo_rows(p)], items, progress, "Reading the annotations"):
+            for idx in indexes:
+                per_index[idx] = per_index.get(idx, 0) + 1
         for idx in sorted(per_index):
             name = names[idx] if idx < len(names) else f"class_{idx}"
             counts[name] = counts.get(name, 0) + per_index[idx]
@@ -366,29 +448,48 @@ def _import_voc_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, pr
     class_set = set(class_order)
     fixed = set(class_order) if locked else None     # a workspace's own classes: nothing else is added
     annotated = 0
+    if skipped is None:
+        skipped = {}
 
-    # Pass 1: copy every VOC XML that has a matching image, and collect
-    # every class name mentioned - the class list has to be complete before
-    # any YOLO label (which stores classes as an index) can be written.
+    def say(text):
+        return (lambda i, n, _t: progress_cb(done + i, total, f"{text} {i:,} / {n:,}")) if progress_cb else None
+
+    # Pass 1: every class name mentioned - the class list has to be complete before any YOLO label (which stores classes
+    # as an index) can be written. The files are read many at a time and only the names are kept (not the trees: a
+    # dataset of a hundred thousand files would not fit in memory).
     matched = [(base, path) for base, path in scan["voc"].items() if base in scan["images"]]
-    parsed = {}
-    for base, xml_path in matched:
+
+    def classes_of(item):
         try:
-            root = ET.parse(xml_path).getroot()
+            boxes, polygons = _parse_voc_objects(ET.parse(item[1]).getroot())
         except ET.ParseError:
+            return None
+        return [b[4] for b in boxes] + [p[1] for p in polygons]
+
+    readable = []
+    for item, names in zip(matched, _parallel(classes_of, matched, say("Reading the annotations:"), "")):
+        if names is None:
             continue
-        boxes, polygons = _parse_voc_objects(root)
-        size = _parse_voc_size(root)
-        parsed[base] = (root, boxes, polygons, size)
-        for cls in [b[4] for b in boxes] + [p[1] for p in polygons]:
+        readable.append(item)
+        for cls in names:
             if cls not in class_set and not locked:
                 class_set.add(cls)
                 class_order.append(cls)
 
-    for base, (root, boxes, polygons, size) in parsed.items():
+    # Pass 2: write the XML and the YOLO label of every one (read again: the second read is usually served from the
+    # operating system's memory).
+    def convert(item):
+        base, xml_path = item
+        left_out = {}
+        try:
+            root = ET.parse(xml_path).getroot()
+        except ET.ParseError:
+            return False, left_out
+        boxes, polygons = _parse_voc_objects(root)
+        size = _parse_voc_size(root)
         new_base = rename_map.get(base, base)
         if locked:
-            boxes, polygons = _drop_unknown(boxes, polygons, fixed, skipped)
+            boxes, polygons = _drop_unknown(boxes, polygons, fixed, left_out)
             for obj in list(root.findall("object")):
                 if obj.find("name").text not in fixed:
                     root.remove(obj)
@@ -400,8 +501,7 @@ def _import_voc_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, pr
             ext = os.path.splitext(scan["images"][base])[1]
             filename_elem.text = new_base + ext
 
-        dest_xml = os.path.join(voc_dir, new_base + ".xml")
-        with open(dest_xml, "w", encoding="utf-8") as f:
+        with open(os.path.join(voc_dir, new_base + ".xml"), "w", encoding="utf-8") as f:
             f.write(prettify_xml(root))
 
         if size is not None:
@@ -409,11 +509,14 @@ def _import_voc_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, pr
             lines = _yolo_lines_from_annotations(boxes, polygons, class_order, w, h)
             with open(os.path.join(yolo_dir, new_base + ".txt"), "w", encoding="utf-8") as f:
                 f.write("\n".join(lines))
-            annotated += 1
+            return True, left_out
+        return False, left_out
 
-        done += 1
-        if progress_cb:
-            progress_cb(done, total, f"Converting annotations... {new_base}")
+    for ok, left_out in _parallel(convert, readable, say("Converting annotations:"), ""):
+        annotated += 1 if ok else 0
+        for cls, n in left_out.items():
+            skipped[cls] = skipped.get(cls, 0) + n
+    done += len(readable)
 
     return class_order, annotated, done
 
@@ -426,21 +529,29 @@ def _import_voc_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, pr
 def _import_yolo_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, progress_cb, done, total,
                              locked=False, skipped=None):
     yolo_class_names = _parse_yolo_class_names(scan["yolo_classes_file"])
+    if skipped is None:
+        skipped = {}
+
+    def say(text):
+        return (lambda i, n, _t: progress_cb(done + i, total, f"{text} {i:,} / {n:,}")) if progress_cb else None
 
     matched = [(base, path) for base, path in scan["yolo"].items() if base in scan["images"]]
 
     # Figure out how many classes are actually referenced so unnamed ones
     # still get *some* usable name instead of failing the import outright.
-    max_idx = -1
-    for _base, txt_path in matched:
+    def highest(item):
+        top = -1
         try:
-            with open(txt_path, "r", encoding="utf-8") as f:
+            with open(item[1], "r", encoding="utf-8") as f:
                 for line in f:
                     parts = line.split()
                     if parts:
-                        max_idx = max(max_idx, int(float(parts[0])))
+                        top = max(top, int(float(parts[0])))
         except (OSError, ValueError):
-            continue
+            pass
+        return top
+
+    max_idx = max([-1] + _parallel(highest, matched, say("Reading the annotations:"), ""))
 
     index_to_name = {}
     class_set = set(class_order)
@@ -451,15 +562,13 @@ def _import_yolo_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, p
             class_set.add(name)
             class_order.append(name)
 
-    annotated = 0
-    for base, txt_path in matched:
+    def convert(item):
+        base, txt_path = item
+        left_out = {}
         img_path = scan["images"][base]
         size = _image_size(img_path)
         if size is None:
-            done += 1
-            if progress_cb:
-                progress_cb(done, total, f"Skipped unreadable image: {base}")
-            continue
+            return "unreadable", left_out
         w, h = size
 
         with open(txt_path, "r", encoding="utf-8") as f:
@@ -474,7 +583,7 @@ def _import_yolo_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, p
                 continue
             cls = index_to_name.get(idx, f"class_{idx}")
             if locked and cls not in class_set:
-                skipped[cls] = skipped.get(cls, 0) + 1
+                left_out[cls] = left_out.get(cls, 0) + 1
                 continue
 
             if len(nums) == 4:
@@ -498,11 +607,14 @@ def _import_yolo_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, p
         lines = _yolo_lines_from_annotations(boxes, polygons, class_order, w, h)
         with open(os.path.join(yolo_dir, new_base + ".txt"), "w", encoding="utf-8") as f:
             f.write("\n".join(lines))
-        annotated += 1
+        return "ok", left_out
 
-        done += 1
-        if progress_cb:
-            progress_cb(done, total, f"Converting annotations... {new_base}")
+    annotated = 0
+    for outcome, left_out in _parallel(convert, matched, say("Converting annotations:"), ""):
+        annotated += 1 if outcome == "ok" else 0
+        for cls, n in left_out.items():
+            skipped[cls] = skipped.get(cls, 0) + n
+    done += len(matched)
 
     return class_order, annotated, done
 
@@ -688,7 +800,7 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
     except ValueError as exc:                    # only matters when there are videos (the web page sends 0 when it hides the box)
         skip, skip_error = DEFAULT_SKIP_FRAMES, exc
 
-    scan = scan_dataset_folder(source_folder, extra_folders)
+    scan = scan_dataset_folder(source_folder, extra_folders, lambda d, n, text: progress_cb and progress_cb(d, n, text))
     if skip_error and scan["videos"]:
         raise skip_error
     if not scan["images"] and not scan["videos"]:
@@ -708,6 +820,8 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
     fmt = detect_dataset_format(scan)  # raises on conflicting formats
     rename_map = build_rename_map(scan["images"].keys(), prefix)
 
+    check_room_for_pictures(scan["images"].values(), DATASETS_ROOT)       # before an empty instance folder is made
+
     instance_name = next_instance_name(workspace_name)
     dest_images = os.path.join(DATASETS_ROOT, instance_name)
     voc_dir = os.path.join(BASE_DIR, "vocdataset", workspace_name)
@@ -722,13 +836,14 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
     total = n_images + expected_frames + (len(scan["voc"]) or len(scan["yolo"]) or len(scan["coco"]) or 0)
     done = 0
 
-    for base, path in scan["images"].items():
+    def copy_one(item):
+        base, path = item
         new_base = rename_map.get(base, base)
-        ext = os.path.splitext(path)[1]
-        shutil.copy2(path, os.path.join(dest_images, new_base + ext))
-        done += 1
-        if progress_cb:
-            progress_cb(done, total, f"Copying images... {done}/{n_images}")
+        shutil.copy2(path, os.path.join(dest_images, new_base + os.path.splitext(path)[1]))
+
+    _parallel(copy_one, scan["images"].items(),
+              (lambda i, n, _t: progress_cb(i, total, f"Copying images... {i:,} / {n:,}")) if progress_cb else None)
+    done += n_images
 
     existing = existing_classes_for_workspace(workspace_name)
     locked = bool(existing)

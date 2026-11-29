@@ -248,7 +248,10 @@ function addWorkspace(existing) {
   const folderInput = h('input', { type: 'file', webkitdirectory: true, multiple: true, hidden: true });
   const filesInput = h('input', { type: 'file', multiple: true, hidden: true, accept: '.zip,.rar,.7z,.001,image/*,video/*,.xml,.txt,.json,.yaml,.yml' });
   const create = h('button', { class: 'btn primary', disabled: true }, 'Create');
-  let overlay;
+  const bar = h('div', { class: 'bar', hidden: true }, h('i', {}));
+  // while a big folder is being read the check can be skipped: the import reads it anyway (and finds the classes itself)
+  const addNow = h('button', { class: 'btn', hidden: true, title: 'Stop reading the folder first and add it right away: the classes are found while it is added' }, 'Skip the check, add now');
+  let overlay, reading = null;                          // reading = the id of the scan job in progress
 
   function say(text, kind) { status.textContent = text; status.className = kind === 'error' ? 'error' : 'note'; status.hidden = !text; }
 
@@ -262,21 +265,35 @@ function addWorkspace(existing) {
 
   // Unpacking and reading a big dataset can take minutes: the server does it as a job and the page asks how far it is
   async function readFolder(body) {
+    if (reading) { api(`jobs/${reading}/cancel`, 'POST', {}).catch(() => {}); reading = null; }   // another folder was chosen meanwhile
     const started = await api('scan/start', 'POST', body);
-    for (;;) {
-      const job = await api('jobs/' + started.id);
-      if (job.state === 'error') throw new Error(job.error || 'Could not read the folder.');
-      if (job.state !== 'running') return job.result;
-      say(`${job.text}  (${Math.round(job.seconds)} s)`);
-      await new Promise((resolve) => setTimeout(resolve, 700));
+    reading = started.id; addNow.hidden = false; bar.hidden = false;
+    try {
+      for (;;) {
+        const job = await api('jobs/' + started.id);
+        if (reading !== started.id) return null;                // skipped, or another folder was chosen
+        if (job.state === 'error') throw new Error(job.error || 'Could not read the folder.');
+        if (job.state !== 'running') return job.result;
+        const counts = job.total ? `  ${job.done.toLocaleString()} / ${job.total.toLocaleString()}` : '';
+        say(`${job.text}${counts}  (${fmtSeconds(job.seconds)})`);
+        bar.classList.toggle('busy', !job.total);
+        bar.firstChild.style.width = job.total ? Math.min(100, 100 * job.done / job.total) + '%' : '';
+        await new Promise((resolve) => setTimeout(resolve, 700));
+      }
+    } finally {
+      if (reading === started.id) reading = null;
+      addNow.hidden = true; bar.hidden = true;
     }
   }
+
+  function fmtSeconds(s) { s = Math.round(s); return s >= 60 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s` : `${s} s`; }
 
   async function scan(body) {
     say('Reading the folder ...');
     create.disabled = true;
     try {
       const sc = await readFolder({ ...body, workspace: existing || name.value.trim() || undefined });
+      if (sc === null) return;                                   // the check was skipped
       src.scan = sc;
       if (sc.error) { say(sc.error, 'error'); return; }
       const label = { voc: 'Pascal VOC', yolo: 'YOLO', coco: 'COCO' }[sc.format];
@@ -325,7 +342,7 @@ function addWorkspace(existing) {
   folderInput.addEventListener('change', () => folderInput.files.length && chooseUpload(folderInput.files));
   filesInput.addEventListener('change', () => filesInput.files.length && chooseUpload(filesInput.files));
 
-  create.addEventListener('click', async () => {
+  async function startImport() {
     const body = {
       name: existing ? undefined : name.value.trim(), workspace: existing || undefined,
       folder: src.folder || undefined, upload_id: src.upload || undefined, prefix: prefix.value.trim(),
@@ -333,6 +350,7 @@ function addWorkspace(existing) {
       classes: classes.value.split(',').map((c) => c.trim()).filter(Boolean),
     };
     try {
+      if (reading) { const id = reading; reading = null; await api(`jobs/${id}/cancel`, 'POST', {}).catch(() => {}); }
       const started = await api('import', 'POST', body);
       src.upload = null;                                  // the server removes the staging folder itself
       overlay.remove();
@@ -344,6 +362,11 @@ function addWorkspace(existing) {
       }
       await reloadWorkspaces();
     } catch (err) { say(err.message, 'error'); }
+  }
+  create.addEventListener('click', startImport);
+  addNow.addEventListener('click', () => {
+    if (!existing && !name.value.trim()) { say('Type the workspace name first.', 'error'); return; }
+    startImport();
   });
 
   const body = h('div', {},
@@ -354,11 +377,11 @@ function addWorkspace(existing) {
       h('button', { class: 'btn', onclick: () => filesInput.click() }, 'Upload files or an archive (.zip .rar .7z)'),
       h('button', { class: 'btn', onclick: chooseServer }, 'Folder on the server')),
     h('p', { class: 'muted', style: 'font-size:12px' }, 'Upload sends the pictures from this device to the server. "Folder on the server" reads a folder that is already on the computer running Jelibox. Pascal VOC, YOLO and COCO are detected by themselves.'),
-    folderInput, filesInput, status, classBox, videoBox,
+    folderInput, filesInput, status, bar, classBox, videoBox,
     h('label', {}, 'File name prefix'), prefix);
   overlay = dialog(existing ? `Add a dataset to "${existing}"` : 'Add Workspace', body, true);
   overlay.firstChild.append(h('div', { class: 'row' },
-    h('button', { class: 'btn', onclick: async () => { await discard(); overlay.remove(); } }, 'Cancel'), create));
+    h('button', { class: 'btn', onclick: async () => { if (reading) { api(`jobs/${reading}/cancel`, 'POST', {}).catch(() => {}); reading = null; } await discard(); overlay.remove(); } }, 'Cancel'), addNow, create));
 }
 
 function workspacesView() {

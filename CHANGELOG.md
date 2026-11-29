@@ -9,6 +9,16 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
+### Changed
+
+- **Adding a big dataset is much faster on slow disks.** The annotation files are read many at a time (32 at once) instead of one by one: reading the classes before the import, the two passes of the VOC / YOLO conversion and copying the pictures. A network disk such as Kaggle's `/kaggle/input` answers each file slowly but many at once, so a dataset of hundreds of thousands of files that took half an hour or more is read in a fraction of that (measured with 5 ms per file: 10.8 s one by one, 0.4 s many at a time). The result is the same files as before, in the same order. The VOC conversion also no longer keeps every file's XML tree in memory.
+- **A progress bar and real counts in Add Workspace.** While a folder is read the dialog shows a bar and lines such as "Listing the files ... 6,000 found" and "Reading the annotations 12,000 / 170,000" with the time so far.
+
+### Added
+
+- **Skip the check, add now.** While a big folder is being read, a button stops the reading and starts the import straight away (it reads the folder itself and finds the classes while adding). Cancel stops the reading on the server too.
+- **Disk space is checked before the pictures are copied.** Jelibox estimates the size of the pictures (a sample times their number) and refuses at once, with the numbers, when they clearly do not fit where it keeps its datasets, instead of failing hours later with a full disk.
+
 ## [1.6.1] - 2026-11-30
 
 ### Fixed

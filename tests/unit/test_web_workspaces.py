@@ -305,6 +305,29 @@ class UploadTests(FlowBase):
         self.assertEqual(self.post("/api/scan/start", {}).status_code, 400)
         self.assertEqual(self.client.post("/api/scan/start", json={}).status_code, 403)
 
+    def test_the_scan_job_reports_counts_and_stops_when_asked(self):
+        from unittest import mock
+        from utils.web import importing
+        seen = []
+
+        def slow(folder, workspace=None, progress=None):
+            for i in range(1, 101):
+                progress(i, 100, "Reading the annotations")
+                seen.append(i)
+                time.sleep(0.03)
+            return {"error": None, "images": 1}
+        upload_id = self.upload({"a.png": b"x"})
+        with mock.patch.object(importing, "summarize", slow):
+            started = self.post("/api/scan/start", {"upload_id": upload_id})
+            time.sleep(0.4)
+            now = self.client.get(f"/api/jobs/{started.json()['id']}").json()
+            self.assertEqual((now["state"], now["total"], now["text"]), ("running", 100, "Reading the annotations"))
+            self.assertGreater(now["done"], 0)
+            self.assertEqual(self.post(f"/api/jobs/{started.json()['id']}/cancel").status_code, 200)
+            job = self.finish(started)
+        self.assertEqual(job["state"], "cancelled")
+        self.assertLess(len(seen), 100, "it stopped instead of reading everything")
+
     def test_a_broken_zip_ends_the_scan_job_with_its_message(self):
         upload_id = self.upload({"bad.zip": b"this is not a zip"})
         job = self.finish(self.post("/api/scan/start", {"upload_id": upload_id}))

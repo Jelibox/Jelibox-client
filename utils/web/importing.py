@@ -118,11 +118,12 @@ def list_folder(path="", ext=""):
 
 
 # ------------------------------------------------------------------ what a folder holds
-def summarize(folder, workspace=None):
-    """The facts Add Workspace shows after a folder is chosen. {"error": text} when it cannot be imported."""
+def summarize(folder, workspace=None, progress=None):
+    """The facts Add Workspace shows after a folder is chosen. {"error": text} when it cannot be imported.
+    `progress(done, total, text)` hears how far the reading is (it may raise to stop it)."""
     if not folder or not os.path.isdir(folder):
         return {"error": "That folder does not exist."}
-    scan = di.scan_dataset_folder(folder)
+    scan = di.scan_dataset_folder(folder, progress=progress)
     n_images, n_videos = len(scan["images"]), len(scan["videos"])
     model = None
     if scan["model_folders"]:
@@ -142,7 +143,7 @@ def summarize(folder, workspace=None):
         fmt = di.detect_dataset_format(scan) if n_images else None
     except ValueError as exc:
         return {"error": str(exc)}
-    found = di.scan_classes(scan, fmt) if fmt else {}
+    found = di.scan_classes(scan, fmt, progress) if fmt else {}
     out = {
         "error": None, "images": n_images, "videos": n_videos, "duplicates": scan["duplicates"], "format": fmt,
         "annotation_files": len(scan[fmt]) if fmt else 0, "classes": found,

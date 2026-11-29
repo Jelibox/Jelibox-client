@@ -148,11 +148,21 @@ def routes(guard, jobs, uploads, base_dir):
         except ValueError as exc:
             return fail(str(exc))
 
+        class Stopped(Exception):
+            pass
+
         def work(job):
-            job.progress(0, 0, "Reading the folder ...")
-            folder = source_folder(data, user, log=lambda text: job.progress(0, 0, text))
-            job.progress(0, 0, "Reading the pictures and annotations ...")
-            return importing.summarize(folder, data.get("workspace") or None)
+            def tick(done, total, text):
+                if job.cancelled():                       # "Add now" or Cancel: stop reading, free the disk
+                    raise Stopped()
+                job.progress(done, total, text)
+            try:
+                tick(0, 0, "Reading the folder ...")
+                folder = source_folder(data, user, log=lambda text: job.progress(0, 0, text))
+                tick(0, 0, "Reading the pictures and annotations ...")
+                return importing.summarize(folder, data.get("workspace") or None, tick)
+            except Stopped:
+                return None
 
         job = jobs.start("scan", "Reading the folder", user["name"], work)
         return JSONResponse(job.public(), status_code=202)

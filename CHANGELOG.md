@@ -9,8 +9,10 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
-### Fixed
+## [1.6.1] - 2026-11-30
 
+### Fixed
+
 - **Adding a big dataset through a tunnel no longer ends in silence.** Unpacking a big `.zip` / `.rar` and reading its annotations happened inside ONE web request, and a tunnel or proxy in front of the server (Cloudflare, as in a Kaggle notebook) cuts a request after about 100 seconds: the page showed no classes and the "Reading the folder" line simply vanished, because the cut answer has an empty status text. Reading the folder is now a job (`POST /api/scan/start`) the page polls every 0.7 s, with a line that says what is happening ("Unpacking ...", "Reading the pictures and annotations ...") and the seconds so far; the import unpacks inside its own job too and no longer reads the whole dataset a second time before it starts; two requests for the same upload never unpack it twice; and a cut connection is now explained ("HTTP 524 ... the server may still be working") instead of showing nothing.
 
 ## [1.6.0] - 2026-11-26
@@ -281,7 +283,8 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 - The redundant top-right mode and "Text: ON" badges.
 - The neon "cyber terminal" look.
 
-[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v1.6.1...HEAD
+[1.6.1]: https://github.com/Jelibox/Jelibox-client/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/Jelibox/Jelibox-client/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/Jelibox/Jelibox-client/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/Jelibox/Jelibox-client/compare/v1.3.0...v1.4.0

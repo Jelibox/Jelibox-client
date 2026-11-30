@@ -33,6 +33,8 @@ async def body_of(request):
 
 
 def routes(guard, jobs, uploads, base_dir):
+    unpacks = importing.FolderUnpacks(os.path.join(base_dir, "temp", "archives"))
+
     def need(request):
         return guard(request)
 
@@ -125,6 +127,10 @@ def routes(guard, jobs, uploads, base_dir):
             raise ValueError("Choose a dataset folder first.")
         return os.path.abspath(folder)
 
+    def unpacked_in(data, folder, log=None):
+        """Where the archives of a folder on the server were unpacked (an upload's were unpacked in place)."""
+        return [] if data.get("upload_id") else unpacks.prepare(folder, log)
+
     async def scan(request):
         user, error = need(request)
         if error:
@@ -132,7 +138,8 @@ def routes(guard, jobs, uploads, base_dir):
         data = await body_of(request)
         try:
             folder = await run_in_threadpool(source_folder, data, user)
-            return JSONResponse(await run_in_threadpool(importing.summarize, folder, data.get("workspace") or None))
+            extra = await run_in_threadpool(unpacked_in, data, folder)
+            return JSONResponse(await run_in_threadpool(importing.summarize, folder, data.get("workspace") or None, None, extra))
         except ValueError as exc:
             return fail(str(exc))
 
@@ -158,9 +165,11 @@ def routes(guard, jobs, uploads, base_dir):
                 job.progress(done, total, text)
             try:
                 tick(0, 0, "Reading the folder ...")
-                folder = source_folder(data, user, log=lambda text: job.progress(0, 0, text))
+                say = lambda text: job.progress(0, 0, text)                    # no stop here: a half unpacking is thrown away
+                folder = source_folder(data, user, log=say)
+                extra = unpacked_in(data, folder, say)
                 tick(0, 0, "Reading the pictures and annotations ...")
-                return importing.summarize(folder, data.get("workspace") or None, tick)
+                return importing.summarize(folder, data.get("workspace") or None, tick, extra)
             except Stopped:
                 return None
 
@@ -198,16 +207,22 @@ def routes(guard, jobs, uploads, base_dir):
         upload_id = str(data.get("upload_id") or "")
 
         def work(job):
+            folder = None
             try:
-                job.progress(0, 0, "Reading the folder ...")
-                folder = source_folder(data, user, log=lambda text: job.progress(0, 0, text))
+                say = lambda text: job.progress(0, 0, text)
+                say("Reading the folder ...")
+                folder = source_folder(data, user, log=say)
+                extra = unpacked_in(data, folder, say)             # the scan's unpacking is reused when it finished
                 with change_lock:
                     job.progress(0, 0, "Starting the import ...")
                     return di.import_dataset(folder, name, prefix=prefix, classes=classes, skip_frames=skip,
-                                             progress_cb=lambda done, total, text: job.progress(done, total, text))
+                                             progress_cb=lambda done, total, text: job.progress(done, total, text),
+                                             extra_folders=extra)
             finally:
                 if upload_id:
                     uploads.remove(upload_id)
+                elif folder:
+                    unpacks.remove(folder)                         # the unpacked copy; the chosen folder is never changed
 
         job = jobs.start("import", f'Adding to "{name}"', user["name"], work)
         return JSONResponse(job.public(), status_code=202)

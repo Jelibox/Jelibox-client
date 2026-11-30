@@ -9,6 +9,10 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
+### Fixed
+
+- **Web: a folder on the server that holds archives is now unpacked.** Add Workspace with **Folder on the server** only looked at loose files, so a folder made of `.zip` / `.rar` / `.7z` files (split ones too) answered "No images or videos found" or found no classes. The archives are now unpacked into `temp/archives/` (with an "Unpacking ..." line in the progress) and read together with the loose files; the scan and the import share one unpacking, the chosen folder and its archives are never changed, and the unpacked copy is removed when the import ends.
+
 ## [1.7.0] - 2026-11-30
 
 ### Changed

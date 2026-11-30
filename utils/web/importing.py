@@ -9,6 +9,8 @@ What Add Workspace needs on the server side, without any web framework (so it is
 
 The import itself is utils/dataset_import.py, unchanged.
 """
+import hashlib
+import json
 import os
 import secrets
 import shutil
@@ -19,7 +21,7 @@ import time
 
 from .. import dataset_import as di
 from .. import workspace_manager as wm
-from ..archive_support import free_bytes, safe_parts, unpack_all     # free_bytes: the upload routes use it from here
+from ..archive_support import find_archives, forget_stale, free_bytes, safe_parts, unpack_all     # free_bytes: the upload routes use it from here
 
 STALE_SECONDS = 24 * 3600
 
@@ -91,6 +93,66 @@ class Uploads:
             return len(unpack_all(folder, remove=True, log=log))
 
 
+class FolderUnpacks:
+    """Archives (.zip / .rar / .7z, split ones too) inside a folder ON THE SERVER are unpacked into temp/archives/<key>/
+    and read together with the loose files; the chosen folder itself is never changed (the archives stay).
+    The scan and the import of the same folder share ONE unpacking: a finished one is reused while the archives are
+    unchanged, and a second request for the same folder waits for the first instead of unpacking again."""
+
+    def __init__(self, root):
+        self.root = root
+        self.locks = {}
+        self._guard = threading.Lock()
+
+    def _key(self, folder):
+        return hashlib.sha1(os.path.abspath(folder).encode("utf-8")).hexdigest()[:16]
+
+    def _lock(self, key):
+        with self._guard:
+            return self.locks.setdefault(key, threading.Lock())
+
+    @staticmethod
+    def _signature(archives):
+        parts = []
+        for _first, files in archives:
+            for path in files:
+                st = os.stat(path)
+                parts.append([path, st.st_size, int(st.st_mtime)])
+        return parts
+
+    def prepare(self, folder, log=None):
+        """The folders the archives were unpacked into ([] when `folder` holds none)."""
+        archives = find_archives(folder)
+        if not archives:
+            return []
+        key = self._key(folder)
+        target, marker = os.path.join(self.root, key), os.path.join(self.root, key, ".done")
+        signature = self._signature(archives)
+        with self._lock(key):
+            try:
+                with open(marker, encoding="utf-8") as f:
+                    saved = json.load(f)
+                if saved.get("signature") == signature and all(os.path.isdir(d) for d in saved.get("dirs", [])):
+                    return list(saved["dirs"])
+            except (OSError, ValueError):
+                pass
+            shutil.rmtree(target, ignore_errors=True)               # a half-finished earlier try, or archives that changed
+            os.makedirs(target)
+            forget_stale(self.root)
+            try:
+                made = unpack_all(folder, dest=target, log=log)
+            except BaseException:
+                shutil.rmtree(target, ignore_errors=True)
+                raise
+            with open(marker, "w", encoding="utf-8") as f:
+                json.dump({"signature": signature, "dirs": made}, f)
+            return made
+
+    def remove(self, folder):
+        with self._lock(self._key(folder)):
+            shutil.rmtree(os.path.join(self.root, self._key(folder)), ignore_errors=True)
+
+
 # ------------------------------------------------------------------ folder browser
 def list_folder(path="", ext=""):
     """{"path", "parent", "folders": [names], "files": [names], "roots": [...]} for the folder browser. An empty path =
@@ -118,12 +180,12 @@ def list_folder(path="", ext=""):
 
 
 # ------------------------------------------------------------------ what a folder holds
-def summarize(folder, workspace=None, progress=None):
+def summarize(folder, workspace=None, progress=None, extra_folders=()):
     """The facts Add Workspace shows after a folder is chosen. {"error": text} when it cannot be imported.
     `progress(done, total, text)` hears how far the reading is (it may raise to stop it)."""
     if not folder or not os.path.isdir(folder):
         return {"error": "That folder does not exist."}
-    scan = di.scan_dataset_folder(folder, progress=progress)
+    scan = di.scan_dataset_folder(folder, extra_folders, progress)
     n_images, n_videos = len(scan["images"]), len(scan["videos"])
     model = None
     if scan["model_folders"]:

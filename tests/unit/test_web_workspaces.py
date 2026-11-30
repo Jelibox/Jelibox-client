@@ -310,7 +310,7 @@ class UploadTests(FlowBase):
         from utils.web import importing
         seen = []
 
-        def slow(folder, workspace=None, progress=None):
+        def slow(folder, workspace=None, progress=None, extra_folders=()):
             for i in range(1, 101):
                 progress(i, 100, "Reading the annotations")
                 seen.append(i)
@@ -327,6 +327,48 @@ class UploadTests(FlowBase):
             job = self.finish(started)
         self.assertEqual(job["state"], "cancelled")
         self.assertLess(len(seen), 100, "it stopped instead of reading everything")
+
+    def server_folder_with_zips(self):
+        folder = os.path.join(self.tmp, "zips")
+        os.makedirs(folder)
+        with zipfile.ZipFile(os.path.join(folder, "pics.zip"), "w") as z:
+            for i in (1, 2):
+                z.writestr(f"pics/img{i}.png", png_bytes((i * 40, 90, 150)))
+        with zipfile.ZipFile(os.path.join(folder, "labels.zip"), "w") as z:
+            z.writestr("labels/classes.txt", "cat\ndog\n")
+            for i in (1, 2):
+                z.writestr(f"labels/img{i}.txt", "0 0.5 0.5 0.2 0.2\n")
+        return folder
+
+    def test_a_folder_on_the_server_with_archives_is_unpacked_and_left_alone(self):
+        folder = self.server_folder_with_zips()
+        started = self.post("/api/scan/start", {"folder": folder, "workspace": "zipws"})
+        job = self.finish(started)
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual((job["result"]["images"], job["result"]["classes"]), (2, {"cat": 2}))
+        self.assertEqual(sorted(os.listdir(folder)), ["labels.zip", "pics.zip"], "the chosen folder is never changed")
+        imp = self.post("/api/import", {"folder": folder, "name": "zipws"})
+        done = self.finish(imp)
+        self.assertEqual(done["state"], "done", done)
+        self.assertEqual(done["result"]["image_count"], 2)
+        self.assertEqual(sorted(os.listdir(folder)), ["labels.zip", "pics.zip"])
+        archives = os.path.join(self.tmp, "temp", "archives")
+        self.assertEqual(os.listdir(archives) if os.path.isdir(archives) else [], [], "the unpacked copy is removed after the import")
+
+    def test_the_import_reuses_the_unpacking_of_the_scan(self):
+        from utils import archive_support
+        from unittest import mock
+        folder = self.server_folder_with_zips()
+        real = archive_support.unpack_all
+        calls = []
+
+        def counting(*a, **k):
+            calls.append(1)
+            return real(*a, **k)
+        with mock.patch("utils.web.importing.unpack_all", counting):
+            self.finish(self.post("/api/scan/start", {"folder": folder, "workspace": "zipws2"}))
+            self.finish(self.post("/api/import", {"folder": folder, "name": "zipws2"}))
+        self.assertEqual(len(calls), 1)
 
     def test_a_broken_zip_ends_the_scan_job_with_its_message(self):
         upload_id = self.upload({"bad.zip": b"this is not a zip"})

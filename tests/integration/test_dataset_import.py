@@ -273,6 +273,128 @@ class DiskRoomTests(Base):
         self.assertEqual(di.estimate_bytes(["/definitely/missing"]), 0)
 
 
+class ShrinkTests(Base):
+    """Reduce picture size: the pictures are saved smaller and the annotations follow them."""
+
+    def picture(self, ws, instance, name):
+        from PIL import Image
+        with Image.open(os.path.join(ctx.datasets, instance, name)) as img:
+            return img.size
+
+    def test_voc_boxes_and_the_size_in_the_xml_follow_the_smaller_picture(self):
+        names = make_images(self.src, count=2, size=SIZE)              # 200 x 100
+        voc_xml(os.path.join(self.src, "img1.xml"), names[0], [("cat", (20, 10, 100, 50))])
+        ws = self.workspace("shrunk_voc")
+        result = di.import_dataset(self.src, ws, shrink={"max_side": 100, "quality": 80})
+        self.assertEqual(self.picture(ws, result["instance_name"], "img1.png"), (100, 50))
+        xml = self.voc("img1")
+        for want in ("<width>100</width>", "<height>50</height>", "<xmin>10</xmin>", "<ymin>5</ymin>", "<xmax>50</xmax>", "<ymax>25</ymax>"):
+            self.assertIn(want, xml)
+        x, y, w, h = [float(v) for v in self.label(ws, "img1")[0].split()[1:]]
+        self.assertEqual((round(x, 3), round(y, 3), round(w, 3), round(h, 3)), (0.3, 0.3, 0.4, 0.4))
+        self.assertEqual(result["shrink"]["resized"], 2)
+        self.assertLess(result["shrink"]["to_bytes"], result["shrink"]["from_bytes"])
+
+    def test_yolo_fractions_stay_and_the_xml_is_written_at_the_new_size(self):
+        make_images(self.src, count=1, size=SIZE)
+        with open(os.path.join(self.src, "classes.txt"), "w") as f:
+            f.write("cat\n")
+        with open(os.path.join(self.src, "img1.txt"), "w") as f:
+            f.write("0 0.5 0.5 0.4 0.4\n")
+        ws = self.workspace("shrunk_yolo")
+        di.import_dataset(self.src, ws, shrink={"max_side": 100, "quality": 80})
+        self.assertEqual(self.label(ws, "img1")[0], "0 0.500000 0.500000 0.400000 0.400000")
+        xml = self.voc("img1")
+        self.assertIn("<width>100</width>", xml)
+        self.assertIn("<xmin>30</xmin>", xml)                          # 0.3 * 100
+
+    def test_coco_pixels_are_scaled(self):
+        names = make_images(self.src, count=1, size=SIZE)
+        coco = {"images": [{"id": 1, "file_name": names[0], "width": SIZE[0], "height": SIZE[1]}],
+                "categories": [{"id": 1, "name": "cat"}],
+                "annotations": [{"id": 1, "image_id": 1, "category_id": 1, "bbox": [20, 10, 80, 40]}]}
+        with open(os.path.join(self.src, "_annotations.coco.json"), "w") as f:
+            json.dump(coco, f)
+        ws = self.workspace("shrunk_coco")
+        di.import_dataset(self.src, ws, shrink={"max_side": 100, "quality": 80})
+        xml = self.voc("img1")
+        for want in ("<xmin>10</xmin>", "<ymin>5</ymin>", "<xmax>50</xmax>", "<ymax>25</ymax>"):
+            self.assertIn(want, xml)
+
+    def test_a_polygon_is_scaled_too_and_a_locked_workspace_still_skips(self):
+        names = make_images(self.src, count=1, size=SIZE)
+        with open(os.path.join(self.src, "img1.xml"), "w") as f:
+            f.write(f"<annotation><filename>{names[0]}</filename><size><width>200</width><height>100</height><depth>3</depth></size>"
+                    "<object><name>cat</name><type>polygon</type><polygon><point><x>20</x><y>10</y></point><point><x>100</x><y>10</y></point>"
+                    "<point><x>100</x><y>50</y></point></polygon></object>"
+                    "<object><name>bird</name><bndbox><xmin>1</xmin><ymin>1</ymin><xmax>9</xmax><ymax>9</ymax></bndbox></object></annotation>")
+        ws = self.workspace("shrunk_poly", ["cat"])
+        result = di.import_dataset(self.src, ws, shrink={"max_side": 100, "quality": 80})
+        xml = self.voc("img1")
+        self.assertIn("<x>10</x>", xml)
+        self.assertIn("<y>25</y>", xml)
+        self.assertEqual(result["skipped"], {"bird": 1})
+
+    def test_a_picture_smaller_than_the_limit_keeps_its_size_and_its_annotations(self):
+        names = make_images(self.src, count=1, size=SIZE)
+        voc_xml(os.path.join(self.src, "img1.xml"), names[0], [("cat", (20, 10, 100, 50))])
+        ws = self.workspace("shrunk_none")
+        result = di.import_dataset(self.src, ws, shrink={"max_side": 1920, "quality": 80})
+        self.assertEqual(self.picture(ws, result["instance_name"], "img1.png"), SIZE)
+        self.assertIn("<xmin>20</xmin>", self.voc("img1"))
+        self.assertEqual(result["shrink"]["resized"], 0)
+
+    def test_off_is_the_old_copy_and_the_choice_is_checked(self):
+        make_images(self.src, count=1, size=SIZE)
+        result = di.import_dataset(self.src, self.workspace("shrunk_off"))
+        self.assertIsNone(result["shrink"])
+        self.assertIsNone(di.sanitize_shrink(None))
+        self.assertEqual(di.sanitize_shrink({"max_side": "1280"}), {"max_side": 1280, "quality": 85})
+        for bad in ({"max_side": 10}, {"max_side": 99999}, {"quality": 5}, {"quality": 101}, {"max_side": "x"}):
+            with self.assertRaises(ValueError):
+                di.sanitize_shrink(bad)
+
+    def test_jpeg_gets_smaller_with_a_lower_quality_and_the_room_estimate_uses_it(self):
+        import numpy as np
+        from PIL import Image
+        rng = np.random.default_rng(1)
+        os.makedirs(self.src, exist_ok=True)
+        paths = []
+        for i in range(4):
+            p = os.path.join(self.src, f"p{i}.jpg")
+            Image.fromarray(rng.integers(0, 255, (600, 800, 3), dtype=np.uint8)).save(p, quality=95)
+            paths.append(p)
+        full = di.estimate_bytes(paths)
+        small = di.estimate_shrunk_bytes(paths, {"max_side": 400, "quality": 70})
+        self.assertLess(small, full / 3)
+        with mock.patch.object(di, "_free_bytes", return_value=(small + (260 << 20))):
+            di.check_room_for_pictures(paths, ctx.datasets, {"max_side": 400, "quality": 70})        # fits when reduced
+            with self.assertRaises(ValueError) as caught:
+                di.check_room_for_pictures(paths * 1000, ctx.datasets)
+        self.assertIn("Reduce picture size", str(caught.exception))
+
+    def test_an_unreadable_picture_is_copied_as_it_is(self):
+        with open(os.path.join(self.src, "broken.jpg"), "wb") as f:
+            f.write(b"not a picture")
+        ws = self.workspace("shrunk_broken")
+        result = di.import_dataset(self.src, ws, shrink={"max_side": 100, "quality": 80})
+        with open(os.path.join(ctx.datasets, result["instance_name"], "broken.jpg"), "rb") as f:
+            self.assertEqual(f.read(), b"not a picture")
+
+    def test_many_pictures_through_the_pool_give_the_same_result(self):
+        names = make_images(self.src, count=60, size=SIZE)
+        for n in names:
+            voc_xml(os.path.join(self.src, n.replace(".png", ".xml")), n, [("cat", (20, 10, 100, 50))])
+        old = di.PARALLEL_MIN
+        di.PARALLEL_MIN = 1
+        try:
+            result = di.import_dataset(self.src, self.workspace("shrunk_pool"), shrink={"max_side": 100, "quality": 80})
+        finally:
+            di.PARALLEL_MIN = old
+        self.assertEqual(result["shrink"]["resized"], 60)
+        self.assertEqual(result["annotated_count"], 60)
+
+
 class ModelFolderTests(Base):
     """A folder with the marker of jelibox-model.json is a saved training run: it goes to models/<workspace>, not into the dataset."""
 

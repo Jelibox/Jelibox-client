@@ -245,6 +245,16 @@ function addWorkspace(existing) {
   const skipNote = h('p', { class: 'muted' });
   const videoBox = h('div', { hidden: true }, h('label', {}, 'Skip frames (video files: keep every N-th frame)'), skip, skipNote);
   const classBox = h('div', {}, h('label', {}, 'Classes (separated by commas)'), classes);
+  // optional: make the pictures smaller while they are added (for a disk that is too small for them as they are)
+  const shrinkOn = h('input', { type: 'checkbox' });
+  const shrinkSide = h('select', { disabled: true }, [[0, 'keep the size'], [1920, '1920 px'], [1280, '1280 px'], [1024, '1024 px'], [800, '800 px'], [640, '640 px']]
+    .map(([v, t]) => h('option', { value: v, selected: v === 0 }, t)));
+  const shrinkQuality = h('input', { type: 'number', min: 30, max: 100, value: 85, disabled: true, style: 'width:80px' });
+  shrinkOn.addEventListener('change', () => { shrinkSide.disabled = shrinkQuality.disabled = !shrinkOn.checked; });
+  const shrinkBox = h('div', {},
+    h('label', { class: 'check' }, shrinkOn, ' Reduce picture size (saves disk space)'),
+    h('div', { class: 'row', style: 'margin-top:4px;align-items:center' }, 'Longest side', shrinkSide, 'JPEG quality', shrinkQuality),
+    h('p', { class: 'muted', style: 'font-size:12px' }, 'The pictures are saved smaller while they are added; the boxes and polygons are scaled with them. Your original files are not changed. The longest side only shrinks pictures that are bigger than it.'));
   const folderInput = h('input', { type: 'file', webkitdirectory: true, multiple: true, hidden: true });
   const filesInput = h('input', { type: 'file', multiple: true, hidden: true, accept: '.zip,.rar,.7z,.001,image/*,video/*,.xml,.txt,.json,.yaml,.yml' });
   const create = h('button', { class: 'btn primary', disabled: true }, 'Create');
@@ -347,6 +357,7 @@ function addWorkspace(existing) {
       name: existing ? undefined : name.value.trim(), workspace: existing || undefined,
       folder: src.folder || undefined, upload_id: src.upload || undefined, prefix: prefix.value.trim(),
       skip_frames: parseInt(skip.value, 10) || 0,
+      shrink: shrinkOn.checked ? { max_side: parseInt(shrinkSide.value, 10) || 0, quality: parseInt(shrinkQuality.value, 10) || 85 } : undefined,
       classes: classes.value.split(',').map((c) => c.trim()).filter(Boolean),
     };
     try {
@@ -358,6 +369,7 @@ function addWorkspace(existing) {
       if (job.state === 'error') { toast(job.error); } else {
         const r = job.result;
         toast((r.instance_name ? `Added ${r.image_count} picture(s) to ${r.instance_name}` + (r.annotated_count ? `, ${r.annotated_count} annotated` : '') + '.' : '')
+          + (r.shrink ? ` Pictures ${mb(r.shrink.from_bytes)} → ${mb(r.shrink.to_bytes)}.` : '')
           + (r.model ? `${r.instance_name ? ' ' : ''}Saved training run installed (epoch ${r.model.epoch} of ${r.model.epochs}): open Train to resume.` : ''));
       }
       await reloadWorkspaces();
@@ -377,7 +389,7 @@ function addWorkspace(existing) {
       h('button', { class: 'btn', onclick: () => filesInput.click() }, 'Upload files or an archive (.zip .rar .7z)'),
       h('button', { class: 'btn', onclick: chooseServer }, 'Folder on the server')),
     h('p', { class: 'muted', style: 'font-size:12px' }, 'Upload sends the pictures from this device to the server. "Folder on the server" reads a folder that is already on the computer running Jelibox. Pascal VOC, YOLO and COCO are detected by themselves.'),
-    folderInput, filesInput, status, bar, classBox, videoBox,
+    folderInput, filesInput, status, bar, classBox, videoBox, shrinkBox,
     h('label', {}, 'File name prefix'), prefix);
   overlay = dialog(existing ? `Add a dataset to "${existing}"` : 'Add Workspace', body, true);
   overlay.firstChild.append(h('div', { class: 'row' },

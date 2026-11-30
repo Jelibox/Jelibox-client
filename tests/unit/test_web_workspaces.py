@@ -9,6 +9,11 @@ from tests.unit.test_archive_support import make_rar_parts, rar_readable
 from tests.unit.test_web_app import H, TestClient, WebBase
 
 
+def importing_module():
+    from utils.web import importing
+    return importing
+
+
 def png_bytes(color=(40, 90, 150), size=(64, 48)):
     from PIL import Image
     buf = io.BytesIO()
@@ -354,6 +359,44 @@ class UploadTests(FlowBase):
         self.assertEqual(sorted(os.listdir(folder)), ["labels.zip", "pics.zip"])
         archives = os.path.join(self.tmp, "temp", "archives")
         self.assertEqual(os.listdir(archives) if os.path.isdir(archives) else [], [], "the unpacked copy is removed after the import")
+
+    def test_the_import_can_reduce_the_pictures_and_a_wrong_choice_is_refused(self):
+        from PIL import Image
+        folder = self.source("big")
+        for i in (1, 2, 3):
+            Image.new("RGB", (400, 200), (i * 40, 90, 150)).save(os.path.join(folder, f"img{i}.png"))
+        refused = self.post("/api/import", {"name": "small", "folder": folder, "shrink": {"max_side": 5}})
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("longest side", refused.json()["error"])
+        done = self.finish(self.post("/api/import", {"name": "small", "folder": folder, "shrink": {"max_side": 100, "quality": 80}}))
+        self.assertEqual(done["state"], "done", done)
+        self.assertEqual(done["result"]["shrink"]["resized"], 3)
+        with Image.open(os.path.join(self.tmp, "datasetsInput", done["result"]["instance_name"], "img1.png")) as img:
+            self.assertEqual(img.size, (100, 50))
+
+    def test_the_archives_can_be_unpacked_somewhere_else(self):
+        from unittest import mock
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        folder = self.server_folder_with_zips()
+        seen = []
+        real = importing_module().unpack_all
+
+        def spy(folder_, dest=None, **kw):
+            seen.append(dest)
+            return real(folder_, dest=dest, **kw)
+        with mock.patch.dict(os.environ, {"JELIBOX_UNPACK_DIR": elsewhere}):
+            from utils.web.app import create_app
+            client = TestClient(create_app(os.path.join(self.tmp, "configs", "_users.json"), base_dir=self.tmp))
+            self.assertEqual(client.post("/api/login", json={"username": "admin", "password": "adminpass1"}, headers=H).status_code, 200)
+            with mock.patch("utils.web.importing.unpack_all", spy):
+                job = client.post("/api/scan/start", json={"folder": folder}, headers=H).json()
+                for _ in range(200):
+                    state = client.get(f"/api/jobs/{job['id']}").json()
+                    if state["state"] != "running":
+                        break
+                    time.sleep(0.05)
+        self.assertEqual(state["state"], "done", state)
+        self.assertTrue(seen and seen[0].startswith(elsewhere), seen)
 
     def test_the_import_reuses_the_unpacking_of_the_scan(self):
         from utils import archive_support

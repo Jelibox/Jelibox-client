@@ -33,7 +33,8 @@ async def body_of(request):
 
 
 def routes(guard, jobs, uploads, base_dir):
-    unpacks = importing.FolderUnpacks(os.path.join(base_dir, "temp", "archives"))
+    # JELIBOX_UNPACK_DIR: where archives are unpacked (a notebook whose output folder is small: a disk with more room)
+    unpacks = importing.FolderUnpacks(os.environ.get("JELIBOX_UNPACK_DIR") or os.path.join(base_dir, "temp", "archives"))
 
     def need(request):
         return guard(request)
@@ -189,11 +190,12 @@ def routes(guard, jobs, uploads, base_dir):
         source_folder(data, user, unpack=False)                          # cheap checks only: the job reads the folder
         prefix = di.sanitize_filename_prefix(data.get("prefix"))
         skip = data.get("skip_frames", di.DEFAULT_SKIP_FRAMES)           # checked by the importer, when there are videos
+        shrink = di.sanitize_shrink(data.get("shrink"))
         classes = None
         raw = [str(c).strip() for c in (data.get("classes") or []) if str(c).strip()]
         if raw and not wm.existing_classes_for_workspace(name):
             classes = wm.parse_classes_input("{" + ", ".join(raw) + "}")
-        return name, prefix, skip, classes
+        return name, prefix, skip, classes, shrink
 
     async def import_start(request):
         user, error = need(request)
@@ -201,7 +203,7 @@ def routes(guard, jobs, uploads, base_dir):
             return error
         data = await body_of(request)
         try:
-            name, prefix, skip, classes = await run_in_threadpool(checked_import, data, user)
+            name, prefix, skip, classes, shrink = await run_in_threadpool(checked_import, data, user)
         except ValueError as exc:
             return fail(str(exc))
         upload_id = str(data.get("upload_id") or "")
@@ -217,7 +219,7 @@ def routes(guard, jobs, uploads, base_dir):
                     job.progress(0, 0, "Starting the import ...")
                     return di.import_dataset(folder, name, prefix=prefix, classes=classes, skip_frames=skip,
                                              progress_cb=lambda done, total, text: job.progress(done, total, text),
-                                             extra_folders=extra)
+                                             extra_folders=extra, shrink=shrink)
             finally:
                 if upload_id:
                     uploads.remove(upload_id)

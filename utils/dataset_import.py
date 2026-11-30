@@ -57,7 +57,7 @@ PARALLEL_MIN = 200                  # fewer items than this: no pool, same code 
 PROGRESS_EVERY = 200
 
 
-def _parallel(fn, items, progress=None, text=""):
+def _parallel(fn, items, progress=None, text="", workers=None):
     """[fn(item) for item in items], in that order, with many calls running at once. `progress(done, total, text)` is
     called now and then; whatever it raises (a cancelled job) stops the pool and is passed on."""
     items = list(items)
@@ -69,7 +69,7 @@ def _parallel(fn, items, progress=None, text=""):
             if progress:
                 progress(i, total, text)
         return results
-    pool = ThreadPoolExecutor(IO_WORKERS)
+    pool = ThreadPoolExecutor(workers or IO_WORKERS)
     try:
         for i, result in enumerate(pool.map(fn, items), 1):
             results.append(result)
@@ -110,13 +110,96 @@ def estimate_bytes(paths, sample=300):
     return int(sum(sizes) / len(sizes) * len(paths)) if sizes else 0
 
 
-def check_room_for_pictures(paths, destination):
+SHRINK_DEFAULT_QUALITY = 85
+
+
+def sanitize_shrink(value):
+    """The "Reduce picture size" choice as {"max_side": int (0 = keep the size), "quality": int}, or None when it is off.
+    ValueError with a message the user can act on."""
+    if not value:
+        return None
+    try:
+        max_side = int(value.get("max_side") or 0)
+        quality = int(value.get("quality") or SHRINK_DEFAULT_QUALITY)
+    except (AttributeError, TypeError, ValueError):
+        raise ValueError("The picture size choice is not valid.")
+    if max_side and not 64 <= max_side <= 16384:
+        raise ValueError("The longest side must be from 64 to 16384 pixels.")
+    if not 30 <= quality <= 100:
+        raise ValueError("The JPEG quality must be from 30 to 100.")
+    return {"max_side": max_side, "quality": quality}
+
+
+def shrink_image(src, dst, max_side, quality):
+    """Write `src` to `dst` with its longest side at most `max_side` (0 = unchanged) and JPEG quality `quality`, in the
+    same file type. The picture is read the way the files are stored (the EXIF turn is NOT applied, so the size is the one
+    PIL reports and the annotations were drawn on). Returns (width, height, new_width, new_height, bytes_written), or None
+    when the picture was not written (unreadable, or the re-encoded file would not be smaller: the caller copies it)."""
+    import cv2
+    import numpy as np
+    img = cv2.imdecode(np.fromfile(src, dtype=np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+    if img is None:
+        return None
+    h, w = img.shape[:2]
+    scale = min(1.0, max_side / max(h, w)) if max_side else 1.0
+    nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
+    if (nw, nh) != (w, h):
+        img = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA)
+    ext = os.path.splitext(dst)[1].lower()
+    if ext in (".jpg", ".jpeg"):
+        params = [cv2.IMWRITE_JPEG_QUALITY, quality]
+    elif ext == ".webp":
+        params = [cv2.IMWRITE_WEBP_QUALITY, quality]
+    elif ext == ".png":
+        params = [cv2.IMWRITE_PNG_COMPRESSION, 9]
+    else:
+        params = []
+    ok, buf = cv2.imencode(ext, img, params)
+    if not ok:
+        return None
+    if (nw, nh) == (w, h) and buf.size >= os.path.getsize(src):
+        return None                                         # nothing gained: keep the original file
+    buf.tofile(dst)
+    return w, h, nw, nh, int(buf.size)
+
+
+def estimate_shrunk_bytes(paths, shrink, sample=24):
+    """About how many bytes the pictures take once reduced: a few evenly spread pictures are really reduced (into a
+    temporary folder) and their saving is applied to the estimate for all."""
+    import tempfile
+    paths = list(paths)
+    full = estimate_bytes(paths)
+    if not paths or not shrink:
+        return full
+    picked = paths[::max(1, len(paths) // sample)][:sample]
+    before = after = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, p in enumerate(picked):
+            try:
+                out = os.path.join(tmp, f"{i}{os.path.splitext(p)[1]}")
+                got = shrink_image(p, out, shrink["max_side"], shrink["quality"])
+                size = os.path.getsize(p)
+                before += size
+                after += got[4] if got else size
+            except OSError:
+                pass
+    return int(full * after / before) if before else full
+
+
+def _scale_objects(boxes, polygons, sx, sy):
+    """The boxes ([x1, y1, x2, y2, class]) and polygons ([points, class]) of a picture that was made smaller."""
+    return ([[b[0] * sx, b[1] * sy, b[2] * sx, b[3] * sy, *b[4:]] for b in boxes],
+            [[[(x * sx, y * sy) for x, y in p[0]], *p[1:]] for p in polygons])
+
+
+def check_room_for_pictures(paths, destination, shrink=None):
     """ValueError, before anything is copied, when the pictures clearly do not fit on the disk of `destination`."""
-    need = int(estimate_bytes(paths) * 1.05) + (200 << 20)
+    need = int((estimate_shrunk_bytes(paths, shrink) if shrink else estimate_bytes(paths)) * 1.05) + (200 << 20)
     free = _free_bytes(destination)
     if free is not None and need > free:
+        hint = "Make them smaller still, free some space" if shrink else "Tick Reduce picture size, free some space"
         raise ValueError(f"The pictures need about {need / 1e9:.1f} GB on this computer's disk but only {free / 1e9:.1f} GB "
-                         f"is free where Jelibox keeps its datasets. Free some space, or move Jelibox to a bigger disk.")
+                         f"is free where Jelibox keeps its datasets. {hint}, or move Jelibox to a bigger disk.")
 
 
 # ============================================================
@@ -442,7 +525,7 @@ def _image_size(path):
 # ============================================================
 
 def _import_voc_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, progress_cb, done, total,
-                            locked=False, skipped=None):
+                            locked=False, skipped=None, scales=None):
     from .annotation_io import _parse_voc_size, _parse_voc_objects
 
     class_set = set(class_order)
@@ -450,6 +533,7 @@ def _import_voc_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, pr
     annotated = 0
     if skipped is None:
         skipped = {}
+    scales = scales or {}
 
     def say(text):
         return (lambda i, n, _t: progress_cb(done + i, total, f"{text} {i:,} / {n:,}")) if progress_cb else None
@@ -500,6 +584,12 @@ def _import_voc_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, pr
         if filename_elem is not None:
             ext = os.path.splitext(scan["images"][base])[1]
             filename_elem.text = new_base + ext
+        scale = scales.get(base)
+        if scale:                                    # the picture was made smaller: the XML is written again at its size
+            sx, sy, nw, nh = scale
+            boxes, polygons = _scale_objects(boxes, polygons, sx, sy)
+            size = (nh, nw)
+            root = build_voc_xml(new_base + os.path.splitext(scan["images"][base])[1], (nh, nw, 3), boxes, polygons)
 
         with open(os.path.join(voc_dir, new_base + ".xml"), "w", encoding="utf-8") as f:
             f.write(prettify_xml(root))
@@ -527,7 +617,8 @@ def _import_voc_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, pr
 # ============================================================
 
 def _import_yolo_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, progress_cb, done, total,
-                             locked=False, skipped=None):
+                             locked=False, skipped=None, scales=None):
+    scales = scales or {}
     yolo_class_names = _parse_yolo_class_names(scan["yolo_classes_file"])
     if skipped is None:
         skipped = {}
@@ -570,6 +661,8 @@ def _import_yolo_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, p
         if size is None:
             return "unreadable", left_out
         w, h = size
+        if base in scales:                           # made smaller: the numbers are fractions, so the new size is enough
+            w, h = scales[base][2], scales[base][3]
 
         with open(txt_path, "r", encoding="utf-8") as f:
             raw_lines = [ln.split() for ln in f if ln.strip()]
@@ -674,7 +767,8 @@ def _load_coco_files(paths):
 
 
 def _import_coco_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, progress_cb, done, total,
-                             locked=False, skipped=None):
+                             locked=False, skipped=None, scales=None):
+    scales = scales or {}
     coco_data = _load_coco_files(scan["coco"])
 
     # Match COCO's file_name entries to the images we actually found, by
@@ -714,6 +808,9 @@ def _import_coco_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, p
                 polygons.append([polygon, cls])
             elif bbox is not None:
                 boxes.append([bbox[0], bbox[1], bbox[2], bbox[3], cls])
+        if base in scales:                           # made smaller: the pixels move with the picture
+            sx, sy, w, h = scales[base]
+            boxes, polygons = _scale_objects(boxes, polygons, sx, sy)
 
         new_base = rename_map.get(base, base)
         ext = os.path.splitext(img_path)[1]
@@ -755,7 +852,7 @@ def _drop_unknown(boxes, polygons, fixed, skipped):
 # ============================================================
 
 def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None, classes=None,
-                   skip_frames=DEFAULT_SKIP_FRAMES, extra_folders=()):
+                   skip_frames=DEFAULT_SKIP_FRAMES, extra_folders=(), shrink=None):
     """
     Import an external folder (any layout, searched recursively) as a new
     datasetsInput/<workspace>-<N> instance, converting whichever single
@@ -781,8 +878,13 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
     counted in the summary's "skipped". For a new workspace `classes` (optional) come first, in that order, and the
     classes found in the annotations are added after them.
 
+    `shrink` ({"max_side", "quality"}, see sanitize_shrink) makes the pictures smaller while they are copied: the longest
+    side is brought down to `max_side` and they are saved again at that JPEG quality; the annotations are written at the
+    new size. The summary then has a "shrink" entry with the sizes before and after.
+
     Returns a summary dict. Raises ValueError on bad or conflicting input.
     """
+    shrink = sanitize_shrink(shrink)
     if not source_folder or not os.path.isdir(source_folder):
         raise ValueError(f"'{source_folder}' is not a folder.")
     source_real = os.path.realpath(source_folder)
@@ -820,7 +922,7 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
     fmt = detect_dataset_format(scan)  # raises on conflicting formats
     rename_map = build_rename_map(scan["images"].keys(), prefix)
 
-    check_room_for_pictures(scan["images"].values(), DATASETS_ROOT)       # before an empty instance folder is made
+    check_room_for_pictures(scan["images"].values(), DATASETS_ROOT, shrink)       # before an empty instance folder is made
 
     instance_name = next_instance_name(workspace_name)
     dest_images = os.path.join(DATASETS_ROOT, instance_name)
@@ -836,13 +938,26 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
     total = n_images + expected_frames + (len(scan["voc"]) or len(scan["yolo"]) or len(scan["coco"]) or 0)
     done = 0
 
+    scales = {}                                     # picture -> (x factor, y factor, new width, new height), only those made smaller
+
     def copy_one(item):
         base, path = item
-        new_base = rename_map.get(base, base)
-        shutil.copy2(path, os.path.join(dest_images, new_base + os.path.splitext(path)[1]))
+        dest = os.path.join(dest_images, rename_map.get(base, base) + os.path.splitext(path)[1])
+        if shrink:
+            before = os.path.getsize(path)
+            got = shrink_image(path, dest, shrink["max_side"], shrink["quality"])
+            if got:
+                w, h, nw, nh, written = got
+                if (nw, nh) != (w, h):
+                    scales[base] = (nw / w, nh / h, nw, nh)
+                return before, written
+        shutil.copy2(path, dest)
+        size = os.path.getsize(dest)
+        return size, size
 
-    _parallel(copy_one, scan["images"].items(),
-              (lambda i, n, _t: progress_cb(i, total, f"Copying images... {i:,} / {n:,}")) if progress_cb else None)
+    sizes = _parallel(copy_one, scan["images"].items(),
+                      (lambda i, n, _t: progress_cb(i, total, f"{'Reducing' if shrink else 'Copying'} images... {i:,} / {n:,}")) if progress_cb else None,
+                      "", min(IO_WORKERS, max(2, (os.cpu_count() or 2) * 2)) if shrink else None)    # decoding pictures is CPU work and memory
     done += n_images
 
     existing = existing_classes_for_workspace(workspace_name)
@@ -888,13 +1003,13 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
 
     if fmt == "voc":
         class_order, annotated, done = _import_voc_annotations(
-            scan, voc_dir, yolo_dir, class_order, rename_map, progress_cb, done, total, locked, skipped)
+            scan, voc_dir, yolo_dir, class_order, rename_map, progress_cb, done, total, locked, skipped, scales)
     elif fmt == "yolo":
         class_order, annotated, done = _import_yolo_annotations(
-            scan, voc_dir, yolo_dir, class_order, rename_map, progress_cb, done, total, locked, skipped)
+            scan, voc_dir, yolo_dir, class_order, rename_map, progress_cb, done, total, locked, skipped, scales)
     elif fmt == "coco":
         class_order, annotated, done = _import_coco_annotations(
-            scan, voc_dir, yolo_dir, class_order, rename_map, progress_cb, done, total, locked, skipped)
+            scan, voc_dir, yolo_dir, class_order, rename_map, progress_cb, done, total, locked, skipped, scales)
 
     if class_order and not locked:
         workspace_config.set_classes(workspace_name, class_order)
@@ -913,4 +1028,5 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
         "skipped": skipped,
         "duplicates": scan["duplicates"],
         "model": install_model_folder(scan, workspace_name),
+        "shrink": {**shrink, "resized": len(scales), "from_bytes": sum(s[0] for s in sizes), "to_bytes": sum(s[1] for s in sizes)} if shrink else None,
     }

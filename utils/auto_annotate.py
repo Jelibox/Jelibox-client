@@ -10,7 +10,9 @@ For every image it
   2. predicts,
   3. MERGES the predictions into the annotations already on the image (same rule as the G key: an existing
      annotation always wins over an overlapping prediction),
-  4. saves the VOC XML + YOLO label - only when something was added, so images with no detection stay untouched.
+  4. saves the VOC XML + YOLO label when something was added. An image that had no annotations and got none is
+     saved EMPTY (a background picture: the model looked and found nothing), so it counts as labelled for training.
+     An image that already had annotations and got nothing new is left untouched.
 """
 import threading
 import time
@@ -27,6 +29,7 @@ class BatchResult:
     added: int = 0              # new annotations in total
     skipped_labeled: int = 0    # images skipped because they already had annotations
     no_detection: int = 0       # looked at, nothing found (or everything overlapped existing annotations)
+    saved_empty: int = 0        # of those, saved as background pictures (empty annotation)
     failed: list = field(default_factory=list)      # [(image name, message)]
     cancelled: bool = False
     seconds: float = 0.0
@@ -36,7 +39,8 @@ class BatchResult:
         if self.skipped_labeled:
             parts.append(f"{self.skipped_labeled} already labelled and skipped")
         if self.no_detection:
-            parts.append(f"{self.no_detection} with nothing found")
+            parts.append(f"{self.no_detection} with nothing found"
+                         + (f" ({self.saved_empty} saved as background)" if self.saved_empty else ""))
         if self.failed:
             parts.append(f"{len(self.failed)} failed")
         if self.cancelled:
@@ -89,6 +93,9 @@ def run_batch(images, *, read_image, predict, load_annotations, save_annotations
                     res.added += len(kept)
                 else:
                     res.no_detection += 1
+                    if not (bboxes or polygons):
+                        save_annotations(name, img.shape, [], [])
+                        res.saved_empty += 1
         except Exception as exc:                                   # one bad image must not stop the run
             res.failed.append((name, str(exc)))
         if progress:

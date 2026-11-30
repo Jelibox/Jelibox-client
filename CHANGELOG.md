@@ -9,6 +9,10 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
+### Fixed
+
+- **Auto-annotate all saves the pictures where nothing was found.** They were left without any file, so they never counted as labelled. A picture with no annotations and no detection is now saved empty (a background picture); one that already had annotations is still left alone.
+
 ### Added
 
 - **Reduce picture size when adding a dataset** (web: a checkbox in Add Workspace). The pictures are re-saved at a lower JPEG quality while they are copied (85 by default) and, only if you choose it, with the longest side brought down to 1920 / 1280 / 1024 / 800 / 640 px (the default is **keep the size**; pictures already smaller than the limit keep their size). A picture whose re-saved file would not be smaller is copied as it is. The boxes and polygons are scaled with the pictures, for Pascal VOC, YOLO and COCO alike, and the XML is written at the new size. Your original files are not changed. The room check counts the reduced size (a few pictures are really reduced to measure it), and the result says "Pictures 21.0 GB → 6.2 GB". For a disk that is too small for the dataset as it is (a Kaggle notebook's 20 GB output folder, for example).

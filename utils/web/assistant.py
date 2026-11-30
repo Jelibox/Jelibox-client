@@ -304,7 +304,7 @@ def autoannotate(ctx, job, only_unlabeled=True, polygon=False):
     finally:
         _cleanup()
     return {"total": res.total, "processed": res.processed, "annotated": res.annotated, "added": res.added,
-            "skipped_labeled": res.skipped_labeled, "no_detection": res.no_detection,
+            "skipped_labeled": res.skipped_labeled, "no_detection": res.no_detection, "saved_empty": res.saved_empty,
             "failed": [[n, m] for n, m in res.failed[:50]], "failed_count": len(res.failed),
             "cancelled": res.cancelled, "seconds": round(res.seconds, 1), "summary": res.summary()}
 

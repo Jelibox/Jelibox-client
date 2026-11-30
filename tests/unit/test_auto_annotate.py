@@ -71,15 +71,22 @@ class RunBatchTests(unittest.TestCase):
         self.assertEqual((res.added, res.no_detection), (0, 1))
         self.assertEqual(len(store.data["a.png"][0]), 1)
 
-    def test_images_without_detections_are_not_written(self):
+    def test_images_without_detections_are_saved_empty_as_background(self):
         store = Store()
         res = run(["a.png"], store, lambda im: ([], False))
-        self.assertEqual((res.annotated, res.no_detection, store.saved), (0, 1, []))
+        self.assertEqual((res.annotated, res.no_detection, res.saved_empty), (0, 1, 1))
+        self.assertEqual(store.data["a.png"], ([], []))
+        self.assertIn("1 saved as background", res.summary())
+
+    def test_a_labelled_image_with_nothing_new_is_left_alone(self):
+        store = Store({"a.png": ([[10, 10, 100, 100, "dog"]], [])})
+        res = run(["a.png"], store, lambda im: ([], False), only_unlabeled=False)
+        self.assertEqual((res.no_detection, res.saved_empty, store.saved), (1, 0, []))
 
     def test_unknown_classes_are_dropped(self):
         store = Store()
         res = run(["a.png"], store, lambda im: ([pred((1, 1, 50, 50), "bird")], False))
-        self.assertEqual((res.added, store.saved), (0, []))
+        self.assertEqual((res.added, res.saved_empty), (0, 1))
 
     def test_polygons_are_merged_into_polygons(self):
         store = Store()

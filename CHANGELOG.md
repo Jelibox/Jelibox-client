@@ -9,8 +9,10 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
-### Fixed
+## [1.7.1] - 2026-11-30
 
+### Fixed
+
 - **Web: a folder on the server that holds archives is now unpacked.** Add Workspace with **Folder on the server** only looked at loose files, so a folder made of `.zip` / `.rar` / `.7z` files (split ones too) answered "No images or videos found" or found no classes. The archives are now unpacked into `temp/archives/` (with an "Unpacking ..." line in the progress) and read together with the loose files; the scan and the import share one unpacking, the chosen folder and its archives are never changed, and the unpacked copy is removed when the import ends.
 
 ## [1.7.0] - 2026-11-30
@@ -299,7 +301,8 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 - The redundant top-right mode and "Text: ON" badges.
 - The neon "cyber terminal" look.
 
-[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v1.7.1...HEAD
+[1.7.1]: https://github.com/Jelibox/Jelibox-client/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/Jelibox/Jelibox-client/compare/v1.6.1...v1.7.0
 [1.6.1]: https://github.com/Jelibox/Jelibox-client/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/Jelibox/Jelibox-client/compare/v1.5.0...v1.6.0

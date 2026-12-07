@@ -9,11 +9,13 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
-### Added
+## [1.9.0] - 2026-12-07
 
-- **Analyze Dataset (web): "Show examples".** Shows real pictures with the small objects boxed (the whole picture and a zoomed view of the object), with their size in pixels, so a limit like 32 px means something. The objects are the ones under the small-object limit, from the smallest upwards (the smallest ones overall when none is under it); "Show other examples" picks others. Read-only.
-- **Split tags: every picture keeps its train / valid / test part** (like the tags on Roboflow), so the split is the same in every training and every export. The tag is saved per picture in `YOLOdataset/<workspace>/splits.json`. A picture without a tag gets one the first time a training or an export needs a split (at the shares you chose, by position or mixed) and keeps it; pictures added later get theirs without moving the old ones. Ways to give a tag: the Train window (**Refresh** tags the pictures that have none, **Mix** makes that random, **Reset tags** takes them all off), a **Split tag** box above the classes in the annotation editor (web: Train / Valid / Test, the active one is the saved tag, click it again to remove it), or simply by training or exporting. The Train window and Export Dataset use the tags; the shares only decide for pictures that have none. A run that goes on keeps its own validation pictures as before. The Custom Model "head only" kind still splits the last pictures by position.
-- **Export Dataset writes `jelibox_splits.json`** (which picture went to train / valid / test) in the export folder, and **Add Workspace reads it back**, so a dataset exported from one Jelibox keeps its split in another. A folder from another tool with `train/`, `valid/` (or `val/`) and `test/` folders (Roboflow, Ultralytics) gives the same tags from those folder names; a single folder called `test` alone is not taken for a split. The web page says so before adding.
+### Added
+
+- **Analyze Dataset (web): "Show examples".** Shows real pictures with the small objects boxed (the whole picture and a zoomed view of the object), with their size in pixels, so a limit like 32 px means something. The objects are the ones under the small-object limit, from the smallest upwards (the smallest ones overall when none is under it); "Show other examples" picks others. Read-only.
+- **Split tags: every picture keeps its train / valid / test part** (like the tags on Roboflow), so the split is the same in every training and every export. The tag is saved per picture in `YOLOdataset/<workspace>/splits.json`. A picture without a tag gets one the first time a training or an export needs a split (at the shares you chose, by position or mixed) and keeps it; pictures added later get theirs without moving the old ones. Ways to give a tag: the Train window (**Refresh** tags the pictures that have none, **Mix** makes that random, **Reset tags** takes them all off), a **Split tag** box above the classes in the annotation editor (web: Train / Valid / Test, the active one is the saved tag, click it again to remove it), or simply by training or exporting. The Train window and Export Dataset use the tags; the shares only decide for pictures that have none. A run that goes on keeps its own validation pictures as before. The Custom Model "head only" kind still splits the last pictures by position.
+- **Export Dataset writes `jelibox_splits.json`** (which picture went to train / valid / test) in the export folder, and **Add Workspace reads it back**, so a dataset exported from one Jelibox keeps its split in another. A folder from another tool with `train/`, `valid/` (or `val/`) and `test/` folders (Roboflow, Ultralytics) gives the same tags from those folder names; a single folder called `test` alone is not taken for a split. The web page says so before adding.
 - **Annotation editor (web): the size of every object.** The Information panel lists the width x height of each box and polygon of the open picture in original pixels (up to 40, plus the smallest shortest side).
 
 ## [1.8.0] - 2026-11-30
@@ -319,7 +321,8 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 - The redundant top-right mode and "Text: ON" badges.
 - The neon "cyber terminal" look.
 
-[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/Jelibox/Jelibox-client/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/Jelibox/Jelibox-client/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/Jelibox/Jelibox-client/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/Jelibox/Jelibox-client/compare/v1.6.1...v1.7.0

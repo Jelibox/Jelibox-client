@@ -234,6 +234,10 @@ input[type=number] { width: 120px; background: var(--card); border: 1px solid va
 .acard small { display: block; color: var(--txt3); font-weight: 700; font-size: 10px; letter-spacing: .04em; }
 .acard b { display: block; font-size: 17px; }
 .acard span { color: var(--txt2); font-size: 12px; }
+.examples { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; margin: 8px 0; }
+.excard { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+.excard .row { gap: 6px; flex-wrap: wrap; }
+.excard canvas { max-width: 100%; border-radius: 4px; background: #111; }
 .strip { display: flex; align-items: center; gap: 12px; background: var(--amber); color: #fff; border-radius: 8px; padding: 8px 12px; font-weight: 600; margin: 4px 0 8px; }
 .strip[hidden] { display: none; }
 .strip span { flex: 1; }

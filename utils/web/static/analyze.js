@@ -222,6 +222,7 @@ function show(workspace, token, first) {
   const mode = h('select', { onchange: () => ask({ size: v.size }) },
     h('option', { value: 'letterbox' }, 'Letterbox (keep ratio)'), h('option', { value: 'stretch' }, 'Stretch to square'));
   const limitIn = h('input', { type: 'number', min: 1, max: 1024, value: v.limit, style: 'width:70px', onchange: () => ask({ size: v.size }) });
+  const examplesBtn = h('button', { class: 'btn', title: 'Show pictures with the small objects boxed, to see what that many pixels look like', onclick: () => showExamples(0) }, 'Show examples');
   const simBtn = h('button', { class: 'btn primary', onclick: () => ask({ size: sizeIn.value }) }, 'Simulate');
   const resetBtn = h('button', { class: 'btn', onclick: () => ask({ size: null }) }, 'Original sizes');
   const cards = h('div', { class: 'cards' }), alert = h('div', { class: 'strip', hidden: true }), tabs = h('div', { class: 'tabs' }), page = h('div', { class: 'apage' });
@@ -230,7 +231,7 @@ function show(workspace, token, first) {
     h('div', { class: 'row abar' }, sub, h('div', { class: 'spacer' })),
     h('div', { class: 'row abar' },
       h('b', {}, 'Resize simulation'), 'input size', sizeIn, 'px', mode, simBtn, resetBtn, h('div', { class: 'spacer' }),
-      h('b', {}, 'Small object limit'), limitIn, 'px'),
+      h('b', {}, 'Small object limit'), limitIn, 'px', examplesBtn),
     cards, alert, tabs, page, sizeList);
   const overlay = dialog(`Analyze Dataset - ${workspace}`, body, true);
   overlay.firstChild.classList.add('analyze');
@@ -268,6 +269,52 @@ function show(workspace, token, first) {
       v = await api(`analysis/${token}/view`, 'POST', { size: size === null || size === '' ? null : Number(size), mode: mode.value, limit: Number(limitIn.value) });
     } catch (err) { toast(err.message); limitIn.value = v.limit; return; }
     render();
+  }
+
+  // a few real small objects: the whole picture with the box, and a zoomed view of the object
+  async function showExamples(seed) {
+    let found;
+    try { found = await api(`analysis/${token}/examples`, 'POST', { size: v.size, mode: v.mode, limit: Number(limitIn.value) || v.limit, seed }); }
+    catch (err) { toast(err.message); return; }
+    const grid = h('div', { class: 'examples' });
+    const note = found.items.length
+      ? (found.flagged ? `${found.total} object(s) are under ${v.limit} px. Here are ${found.items.length}, from the smallest upwards.`
+        : `No object is under ${v.limit} px. These are the ${found.items.length} smallest of ${found.total}.`)
+      : 'There is no object to show.';
+    for (const it of found.items) grid.append(exampleCard(it));
+    const body = h('div', {}, h('p', { class: 'muted' }, note), grid);
+    const box = dialog('Examples of small objects', body, true);
+    box.firstChild.classList.add('analyze');
+    box.firstChild.append(h('div', { class: 'row' },
+      h('button', { class: 'btn', onclick: () => { box.remove(); showExamples((seed || 0) + 1); } }, 'Show other examples'),
+      h('div', { class: 'spacer' }),
+      h('button', { class: 'btn primary', onclick: () => box.remove() }, 'Close')));
+  }
+
+  function exampleCard(it) {
+    const [x1, y1, x2, y2] = it.box, bw = x2 - x1, bh = y2 - y1;
+    const whole = h('canvas', { width: 300, height: 200 }), zoom = h('canvas', { width: 300, height: 200 });
+    const img = new Image();
+    img.onload = () => {
+      const W = img.naturalWidth, H = img.naturalHeight;
+      const draw = (cv, sx, sy, sw, sh, line) => {
+        const c = cv.getContext('2d'), k = Math.min(cv.width / sw, cv.height / sh), dw = sw * k, dh = sh * k;
+        c.fillStyle = '#111'; c.fillRect(0, 0, cv.width, cv.height);
+        c.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
+        c.strokeStyle = '#ff2d2d'; c.lineWidth = line;
+        c.strokeRect((x1 - sx) * k, (y1 - sy) * k, bw * k, bh * k);
+      };
+      draw(whole, 0, 0, W, H, 2);
+      const ctxSize = Math.min(Math.max(Math.max(bw, bh) * 5, 90), Math.min(W, H));          // the object and some of what is around it
+      const cx = Math.min(Math.max((x1 + x2) / 2 - ctxSize * 1.5 / 2, 0), W - ctxSize * 1.5), cy = Math.min(Math.max((y1 + y2) / 2 - ctxSize / 2, 0), H - ctxSize);
+      draw(zoom, Math.max(0, cx), Math.max(0, cy), Math.min(ctxSize * 1.5, W), ctxSize, 2);
+    };
+    img.src = `/api/ws/${enc(it.dataset)}/image/${enc(it.picture)}`;
+    const size = (pair) => `${Math.round(pair[0])} x ${Math.round(pair[1])} px`;
+    const viewed = v.size ? `   (${size(it.viewed)} at ${v.size} px)` : '';
+    return h('div', { class: 'excard' }, h('div', { class: 'row' }, whole, zoom),
+      h('div', {}, h('b', {}, `${it.class} ${size(it.original)}`), viewed),
+      h('small', { class: 'muted' }, `${it.picture}  -  ${it.kind}, picture ${Math.round(it.image[0])} x ${Math.round(it.image[1])} px`));
   }
 
   async function removeSmall() {

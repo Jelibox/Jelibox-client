@@ -3,6 +3,7 @@ Analyze Dataset routes. `routes(guard, jobs, base_dir)` returns the Starlette ro
 
 POST /api/workspaces/<name>/analysis       reads the XML files (a job); its result holds a token and the first view
 POST /api/analysis/<token>/view            the numbers for another size / mode / limit (calculated, nothing on disk)
+POST /api/analysis/<token>/examples        a few of the small objects (picture + box) to look at
 POST /api/analysis/<token>/remove-small    deletes the flagged objects from the dataset (a job), then re-reads it
 """
 import os
@@ -70,6 +71,21 @@ def routes(guard, jobs, base_dir):
             return fail(str(exc))
         return JSONResponse(await run_in_threadpool(analysis.payload, kept.data, size, mode, limit))
 
+    async def examples(request):
+        user, error = guard(request)
+        if error:
+            return error
+        kept = cache.get(request.path_params["token"])
+        if kept is None:
+            return fail("This analysis is no longer open. Analyze the workspace again.", 404)
+        body = await body_of(request)
+        try:
+            size, mode, limit = view_of(body)
+            seed = int(body.get("seed") or 0)
+        except (TypeError, ValueError) as exc:
+            return fail(str(exc) if isinstance(exc, ValueError) and str(exc) else "Bad request.")
+        return JSONResponse(await run_in_threadpool(da.examples, kept.data, size, mode, limit, 6, seed))
+
     async def remove_small(request):
         user, error = guard(request)
         if error:
@@ -105,5 +121,6 @@ def routes(guard, jobs, base_dir):
     return [
         Route("/api/workspaces/{name}/analysis", start, methods=["POST"]),
         Route("/api/analysis/{token}/view", view, methods=["POST"]),
+        Route("/api/analysis/{token}/examples", examples, methods=["POST"]),
         Route("/api/analysis/{token}/remove-small", remove_small, methods=["POST"]),
     ]

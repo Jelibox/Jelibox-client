@@ -760,6 +760,20 @@ export function openEditor(root, instance, env) {
       ` CLASS  ${S.curClass || '-'}  (${S.classes.length} in all)`, ' ANNOTATIONS',
       ` Total:    ${S.bboxes.length + S.polygons.length}`, `    BBoxes:  ${S.bboxes.length}`, `    Polygon: ${S.polygons.length}`,
       ` Visible:  ${visible}` + (hidden ? `   Hidden: ${hidden}` : ''), ` Mode:     ${S.mode.toUpperCase()}`];
+    // the size of every object in this picture, in original pixels (a polygon through its bounding box)
+    const sizes = [];
+    for (const b of S.bboxes) sizes.push([b[4], Math.abs(b[2] - b[0]), Math.abs(b[3] - b[1]), S.hidden.has(b[4])]);
+    for (const p of S.polygons) {
+      const xs = p[0].map((q) => q[0]), ys = p[0].map((q) => q[1]);
+      if (xs.length) sizes.push([p[1], Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), S.hidden.has(p[1])]);
+    }
+    if (sizes.length) {
+      lines.push(sep, ' OBJECT SIZES (px, original)');
+      sizes.slice(0, 40).forEach(([cls, w, h, off], i) =>
+        lines.push(` ${String(i + 1).padStart(2)} ${cls.slice(0, 12).padEnd(12)} ${Math.round(w)} × ${Math.round(h)}` + (off ? '  (hidden)' : '')));
+      if (sizes.length > 40) lines.push(` ... ${sizes.length - 40} more`);
+      lines.push(` Smallest: ${Math.round(Math.min(...sizes.map((s) => Math.min(s[1], s[2]))))} px (shortest side)`);
+    }
     info.textContent = lines.join('\n');
   }
   function updatePanels() {

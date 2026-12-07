@@ -41,6 +41,29 @@ class AnalysisBase(EditorBase):
             return f.read()
 
 
+class ExamplesTests(AnalysisBase):
+    def test_the_examples_name_the_picture_and_the_box_of_the_small_objects(self):
+        token, _ = self.analyze()
+        res = self.client.post(f"/api/analysis/{token}/examples", json={}, headers=H)
+        self.assertEqual(res.status_code, 200, res.text)
+        found = res.json()
+        self.assertTrue(found["flagged"])
+        item = found["items"][0]
+        self.assertEqual((item["dataset"], item["picture"], item["class"], item["box"]), ("pets-1", "a.png", "dog", [10, 10, 20, 20]))
+        self.assertEqual(self.client.get(f"/api/ws/pets-1/image/{item['picture']}").status_code, 200)   # the page draws it from here
+
+    def test_a_bigger_limit_shows_more_and_a_seed_is_accepted(self):
+        token, _ = self.analyze()
+        res = self.client.post(f"/api/analysis/{token}/examples", json={"limit": 300, "seed": 2}, headers=H)
+        self.assertEqual(len(res.json()["items"]), 3)
+
+    def test_bad_input_and_an_unknown_token(self):
+        token, _ = self.analyze()
+        self.assertEqual(self.client.post(f"/api/analysis/{token}/examples", json={"seed": "x"}, headers=H).status_code, 400)
+        self.assertEqual(self.client.post("/api/analysis/nope/examples", json={}, headers=H).status_code, 404)
+        self.assertEqual(self.client.post(f"/api/analysis/{token}/examples", json={}).status_code, 403)
+
+
 class NumbersTests(AnalysisBase):
     def test_the_first_view_counts_images_objects_classes_and_the_smallest_object(self):
         _, v = self.analyze()

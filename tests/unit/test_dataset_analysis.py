@@ -44,6 +44,41 @@ class Workspace(unittest.TestCase):
         self.data = da.analyze("ws", {"ws-1": self.a, "ws-2": self.b}, self.voc)
 
 
+class ExamplesTests(Workspace):
+    def test_the_smallest_objects_come_with_their_picture_and_box(self):
+        found = da.examples(self.data, limit=60, count=6)
+        self.assertTrue(found["flagged"])
+        items = found["items"]
+        self.assertEqual([i["class"] for i in items], ["person", "car", "car"])    # 20 x 80, 64 x 32 and 50 x 50: smallest shortest side first
+        person = items[0]
+        self.assertEqual((person["dataset"], person["picture"], person["kind"]), ("ws-1", "p1.jpg", "polygon"))
+        self.assertEqual(person["box"], [40, 100, 60, 180])
+        self.assertEqual(person["image"], [1000, 500])
+        self.assertEqual(items[1]["box"], [0, 0, 64, 32])
+
+    def test_a_view_at_another_size_reports_the_object_at_that_size(self):
+        found = da.examples(self.data, size=320, limit=20, count=6)
+        car = [i for i in found["items"] if i["picture"] == "p2.jpg"][0]
+        self.assertEqual(car["original"], [64, 32])
+        self.assertEqual(car["viewed"], [32, 16])
+
+    def test_without_small_objects_it_shows_the_smallest_ones(self):
+        found = da.examples(self.data, limit=1, count=2)
+        self.assertFalse(found["flagged"])
+        self.assertEqual(len(found["items"]), 2)
+
+    def test_another_seed_picks_other_objects_and_is_repeatable(self):
+        a = da.examples(self.data, limit=1000, count=2, seed=3)
+        b = da.examples(self.data, limit=1000, count=2, seed=3)
+        self.assertEqual(a, b)
+        self.assertEqual(len(a["items"]), 2)
+
+    def test_an_annotation_without_a_picture_file_is_left_out(self):
+        os.remove(os.path.join(self.a, "p2.jpg"))
+        pictures = [i["picture"] for i in da.examples(self.data, limit=1000, count=10)["items"]]
+        self.assertNotIn("p2.jpg", pictures)
+
+
 class ReadingTests(Workspace):
     def test_counts(self):
         d = self.data

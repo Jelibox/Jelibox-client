@@ -9,6 +9,11 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
+### Added
+
+- **Analyze Dataset (web): "Show examples".** Shows real pictures with the small objects boxed (the whole picture and a zoomed view of the object), with their size in pixels, so a limit like 32 px means something. The objects are the ones under the small-object limit, from the smallest upwards (the smallest ones overall when none is under it); "Show other examples" picks others. Read-only.
+- **Annotation editor (web): the size of every object.** The Information panel lists the width x height of each box and polygon of the open picture in original pixels (up to 40, plus the smallest shortest side).
+
 ## [1.8.0] - 2026-11-30
 
 ### Fixed

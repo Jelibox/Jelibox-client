@@ -33,6 +33,8 @@ class Analysis:
         self.iw, self.ih = [], []     # per object: size of its image (0 when the file has none)
         self.kind = []                # per object: "bbox" | "polygon"
         self.src = []                 # per object: the XML file it came from
+        self.inst = []                # per object: the dataset (instance) its picture is in
+        self.folders = {}             # instance name -> picture folder
         self.image_sizes = Counter()  # (width, height) -> annotated images
         self.per_image = []           # objects in each labelled image
 
@@ -58,6 +60,12 @@ def _num(node, tag):
 
 def _object_geometry(obj):
     """(class, kind, width, height) of one VOC <object> (a polygon through its bounding box), or None."""
+    found = _object_extent(obj)
+    return None if found is None else (found[0], found[1], found[4] - found[2], found[5] - found[3])
+
+
+def _object_extent(obj):
+    """(class, kind, xmin, ymin, xmax, ymax) of one VOC <object> (a polygon through its bounding box), or None."""
     name = (obj.findtext("name") or "").strip()
     box = obj.find("bndbox")
     poly = obj.find("polygon")
@@ -74,8 +82,8 @@ def _object_geometry(obj):
         xs, ys, kind = [p[0] for p in pts], [p[1] for p in pts], "polygon"
     else:
         return None
-    w, h = max(xs) - min(xs), max(ys) - min(ys)
-    return (name, kind, w, h) if name and w > 0 and h > 0 else None
+    x1, y1, x2, y2 = min(xs), min(ys), max(xs), max(ys)
+    return (name, kind, x1, y1, x2, y2) if name and x2 - x1 > 0 and y2 - y1 > 0 else None
 
 
 def read_xml(path):
@@ -104,6 +112,7 @@ def analyze(workspace, instance_folders, voc_dir, progress_cb=None):
     """Analysis of one workspace. `instance_folders` = {instance name: image folder}, `voc_dir` = its XML folder.
     progress_cb(done, total, label), if given, is called while the files are read."""
     data = Analysis(workspace)
+    data.folders = dict(instance_folders)
     owner = {}                                        # image base name -> instance
     if progress_cb:
         progress_cb(0, 1, "Counting images...")
@@ -141,6 +150,7 @@ def analyze(workspace, instance_folders, voc_dir, progress_cb=None):
             data.cls.append(cls)
             data.kind.append(kind)
             data.src.append(os.path.join(voc_dir, fname))
+            data.inst.append(instance["name"])
             data.w.append(w)
             data.h.append(h)
             data.iw.append(iw)
@@ -261,6 +271,72 @@ def small_sources(data, size=None, mode=LETTERBOX, limit=SMALL_LIMIT):
             seen.add(src)
             files.append(src)
     return files
+
+
+def _view_sides(data, size, mode):
+    """(shortest side of every object in this view, factors x, factors y, known): the same numbers `view` uses."""
+    import numpy as np
+    w, h = np.array(data.w, float), np.array(data.h, float)
+    iw, ih = np.array(data.iw, float), np.array(data.ih, float)
+    known = (iw > 0) & (ih > 0)
+    if size is None:
+        sx = sy = np.ones(len(w))
+    elif mode == STRETCH:
+        sx, sy = size / np.where(known, iw, 1.0), size / np.where(known, ih, 1.0)
+    else:
+        sx = sy = size / np.maximum(np.where(known, iw, 1.0), np.where(known, ih, 1.0))
+    return np.minimum(w * sx, h * sy), sx, sy, (known if size is not None else np.ones(len(w), bool))
+
+
+def _picture_file(data, instance, src):
+    """File name (with its extension) of the picture an annotation file belongs to, or None."""
+    from .workspace_manager import IMAGE_EXTENSIONS
+    stem = os.path.splitext(os.path.basename(src))[0]
+    folder = data.folders.get(instance)
+    if not folder:
+        return None
+    for ext in IMAGE_EXTENSIONS:
+        for variant in (ext, ext.upper()):
+            if os.path.isfile(os.path.join(folder, stem + variant)):
+                return stem + variant
+    return None
+
+
+def examples(data, size=None, mode=LETTERBOX, limit=SMALL_LIMIT, count=6, seed=0):
+    """Small objects to look at, so a number of pixels means something: {"flagged": bool, "total": int, "items": [...]}.
+    The objects under `limit` in this view (the smallest ones overall when none is), spread from the smallest upwards
+    for seed 0 and picked at random for another seed. Each item: dataset, picture, class, kind, box (original pixels),
+    picture size, original and viewed width / height."""
+    import random
+    import numpy as np
+    side, sx, sy, known = _view_sides(data, size, mode)
+    order = [i for i in np.argsort(side, kind="stable").tolist() if known[i]]
+    flagged = [i for i in order if side[i] < limit]
+    pool = flagged or order
+    if len(pool) > count:
+        if seed:
+            pool = sorted(random.Random(seed).sample(pool, count), key=lambda i: side[i])
+        else:
+            pool = [pool[int(round(k))] for k in np.linspace(0, len(pool) - 1, count)]
+    items = []
+    for i in pool:
+        src = data.src[i]
+        first = data.src.index(src)
+        try:
+            root = ET.parse(src).getroot()
+        except (ET.ParseError, OSError):
+            continue
+        extents = [e for e in (_object_extent(o) for o in root.iter("object")) if e]
+        k = i - first
+        picture = _picture_file(data, data.inst[i], src)
+        if k >= len(extents) or picture is None:
+            continue
+        name, kind, x1, y1, x2, y2 = extents[k]
+        items.append({"dataset": data.inst[i], "picture": picture, "class": name, "kind": kind,
+                      "box": [x1, y1, x2, y2], "image": [data.iw[i], data.ih[i]],
+                      "original": [data.w[i], data.h[i]],
+                      "viewed": [data.w[i] * float(sx[i]), data.h[i] * float(sy[i])]})
+    return {"flagged": bool(flagged), "total": len(flagged) if flagged else len(order), "items": items}
 
 
 def remove_small(data, yolo_dir, classes, size=None, mode=LETTERBOX, limit=SMALL_LIMIT, progress_cb=None):

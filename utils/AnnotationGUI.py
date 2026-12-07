@@ -788,20 +788,28 @@ class AnnotationGUI:
                              augment=None, preprocess=None):
         """Export indexed workspace images and VOC annotations as COCO JSON."""
         return dataset_export.export_coco(self._find_workspace_images(image_exts), vocdataset_folder, workspaceName,
-                                          CLASSLIST, target, train_pct, valid_pct, progress_cb, augment, preprocess)
+                                          CLASSLIST, target, train_pct, valid_pct, progress_cb, augment, preprocess,
+                                          tags=self._split_tags())
+
+    def _split_tags(self):
+        """The workspace's split tags (YOLOdataset/<workspace>/splits.json): a picture keeps its part from one export to the next."""
+        from . import split_tags
+        return split_tags.Tags(os.path.join(os.path.dirname(yolo_labels_folder), split_tags.FILE_NAME))
 
     def _export_yolo_dataset(self, target, train_pct, valid_pct, image_exts, progress_cb=None,
                              augment=None, preprocess=None):
         """Export the workspace's YOLO labels as a train/val/test split, pulling
         source images straight from datasetsInput (never from a copied folder)."""
         return dataset_export.export_yolo(self._find_workspace_images(image_exts), yolo_labels_folder, workspaceName,
-                                          CLASSLIST, target, train_pct, valid_pct, progress_cb, augment, preprocess)
+                                          CLASSLIST, target, train_pct, valid_pct, progress_cb, augment, preprocess,
+                                          tags=self._split_tags())
 
     def _export_voc_dataset(self, target, train_pct, valid_pct, image_exts, progress_cb=None,
                             augment=None, preprocess=None):
         """Export indexed workspace images and their VOC XML annotations."""
         return dataset_export.export_voc(self._find_workspace_images(image_exts), vocdataset_folder, workspaceName,
-                                         target, train_pct, valid_pct, progress_cb, augment, preprocess)
+                                         target, train_pct, valid_pct, progress_cb, augment, preprocess,
+                                         tags=self._split_tags())
 
     def show_export_dataset_dialog(self):
         from .ExportDatasetDialog import ExportDatasetDialog

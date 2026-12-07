@@ -163,7 +163,7 @@ class ExportDatasetDialog:
     # ------------------------------------------------------------ split
     def _build_split(self):
         inner = self._section(1, "Train / Valid / Test split",
-                              "Drag the two handles, or type the percentages. Pictures are picked at random.")
+                              "Drag the two handles, or type the percentages. A picture that already has a split tag keeps its part; the others are picked at random and keep the part they get. The folder also gets jelibox_splits.json, which Add Workspace reads back.")
         self.split = SplitBar(inner, bg=C_CARD, on_change=self.refresh, width=BAR_W)
         self.split.pack(fill=tk.X)
         self.locks += [self.split.sb_train, self.split.sb_valid]

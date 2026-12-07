@@ -634,7 +634,8 @@ class HeadTrainDialog(_Dialog):
                              val_fraction=self.split.valid_pct / 100, test_fraction=self.split.test_pct / 100,
                              shuffle=self.shuffle_var.get(), split_seed=int(time.time()),
                              background=bool(self.n_background) and self.bg_var.get(),
-                             out_dir=self.yolo_dir, augment=self.augment.job_dict())
+                             out_dir=self.yolo_dir, augment=self.augment.job_dict(),
+                             splits_file=os.path.join(os.path.dirname(self.labels_folder), "splits.json"))
         os.makedirs(self.yolo_dir, exist_ok=True)
         shutil.rmtree(os.path.join(self.yolo_dir, RUN_NAME), ignore_errors=True)   # an older run must not pass for this one
         self._launch(job, "yolo", self.yolo_dir, epochs)

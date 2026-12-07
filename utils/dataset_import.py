@@ -32,7 +32,7 @@ import shutil
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 
-from . import model_bundle, process_guard, workspace_config
+from . import model_bundle, process_guard, split_tags, workspace_config
 from .workspace_manager import (
     DATASETS_ROOT, CONFIGS_ROOT, BASE_DIR, IMAGE_EXTENSIONS,
     next_instance_name, existing_classes_for_workspace, list_workspaces,
@@ -234,15 +234,18 @@ def scan_dataset_folder(root_folder, extra_folders=(), progress=None):
         'duplicates': int,                # images whose file name another image already has (only one is kept)
         'videos': [path, ...],            # video files; their frames are saved as pictures on import
         'model_folders': [(folder, marker), ...],  # model folders (model_bundle.py): they go to models/<workspace>
+        'folder_tags': {basename: 'train' | 'valid' | 'test'},   # from the folders the pictures are in (train/, valid/, val/, test/)
+        'split_manifest': path or None,   # a jelibox_splits.json (what an export of Jelibox writes)
       }
     """
     images, voc, yolo, coco = {}, {}, {}, []
     yolo_classes_file = None
     duplicates = 0
     videos = []
+    folder_tags, manifest = {}, None            # train / valid / test: from the folder names, and from jelibox_splits.json
 
     seen = 0
-    for path in (p for root in (root_folder, *extra_folders) for p in _walk_files(root)):
+    for root, path in ((root, p) for root in (root_folder, *extra_folders) for p in _walk_files(root)):
         seen += 1
         if progress and seen % 2000 == 0:
             progress(0, 0, f"Listing the files ... {seen:,} found")
@@ -254,6 +257,9 @@ def scan_dataset_folder(root_folder, extra_folders=(), progress=None):
             if base in images:
                 duplicates += 1
             images[base] = path
+            part = split_tags.tag_from_path(os.path.relpath(path, root))
+            if part:
+                folder_tags[base] = part
         elif ext in VIDEO_EXTENSIONS:
             videos.append(path)
         elif ext == ".xml":
@@ -264,7 +270,9 @@ def scan_dataset_folder(root_folder, extra_folders=(), progress=None):
             else:
                 yolo[base] = path
         elif ext == ".json":
-            if _looks_like_coco(path):
+            if fname == split_tags.MANIFEST_NAME:
+                manifest = manifest or path
+            elif _looks_like_coco(path):
                 coco.append(path)
         elif ext in (".yaml", ".yml") and yolo_classes_file is None:
             yolo_classes_file = path
@@ -273,6 +281,7 @@ def scan_dataset_folder(root_folder, extra_folders=(), progress=None):
         "images": images, "voc": voc, "yolo": yolo, "coco": coco,
         "yolo_classes_file": yolo_classes_file, "duplicates": duplicates, "videos": sorted(videos),
         "model_folders": model_bundle.find([root_folder, *extra_folders]),
+        "folder_tags": folder_tags, "split_manifest": manifest,
     }
 
 
@@ -423,6 +432,18 @@ def sanitize_filename_prefix(prefix):
     if not all(c.isalnum() or c in "_-" for c in prefix):
         raise ValueError("Prefix can only contain letters, numbers, underscore (_), and dash (-).")
     return prefix
+
+
+def split_tags_of(scan):
+    """{picture base name: tag} an imported folder brings: the jelibox_splits.json of an export, else the train / valid / test
+    folder names - those only when they name at least two different parts (one folder called test alone proves nothing)."""
+    names = set(scan["images"])
+    if scan.get("split_manifest"):
+        found = {b: t for b, t in split_tags.read_manifest(scan["split_manifest"]).items() if b in names}
+        if found:
+            return found
+    folders = {b: t for b, t in (scan.get("folder_tags") or {}).items() if b in names}
+    return folders if len(set(folders.values())) >= 2 else {}
 
 
 def build_rename_map(image_bases, prefix):
@@ -1014,6 +1035,10 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
     if class_order and not locked:
         workspace_config.set_classes(workspace_name, class_order)
 
+    brought = {rename_map.get(b, b): t for b, t in split_tags_of(scan).items()}
+    if brought:                                               # the pictures keep the part they had (train / valid / test)
+        split_tags.Tags(split_tags.path_for(BASE_DIR, workspace_name)).update(brought)
+
     format_labels = {"voc": "Pascal VOC", "yolo": "YOLO", "coco": "COCO", None: None}
     return {
         "instance_name": instance_name,
@@ -1028,5 +1053,6 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
         "skipped": skipped,
         "duplicates": scan["duplicates"],
         "model": install_model_folder(scan, workspace_name),
+        "split_tags": split_tags.count(brought.values()) if brought else None,
         "shrink": {**shrink, "resized": len(scales), "from_bytes": sum(s[0] for s in sizes), "to_bytes": sum(s[1] for s in sizes)} if shrink else None,
     }

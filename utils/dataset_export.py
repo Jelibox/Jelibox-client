@@ -6,6 +6,10 @@ use the very same code and nothing here reads the desktop's workspace globals. N
 `records` = [{'source': path, 'filename': name, 'base': name without extension}] of every dataset folder of the workspace.
 `augment` (augmentation.Augmenter) and `preprocess` (export_preprocess.Preprocess) are optional. `rng` shuffles the
 pictures before the split (pass random.Random(seed) for a repeatable split).
+`tags` (split_tags.Tags of the workspace, optional): the pictures go to the part they are tagged with; the untagged get
+a tag first (at the given shares, mixed by `rng`) and keep it, so the next export puts them in the same part. Without
+`tags` the split is made from the shares alone, as before. Either way the export folder gets `jelibox_splits.json`
+(which picture is in which part) for Add Workspace to read back.
 """
 import copy
 import json
@@ -18,6 +22,15 @@ from PIL import Image
 
 from .augment_geometry import coco_annotation, voc_xml_write, yolo_label_text
 from .augmentation import write_image
+from . import split_tags
+
+
+def _save_manifest(target, workspace, parts):
+    """jelibox_splits.json: which picture went to which part (never a reason to fail an export)."""
+    try:
+        split_tags.write_manifest(target, parts, workspace)
+    except OSError as exc:
+        print(f"[EXPORT] Could not write {split_tags.MANIFEST_NAME}: {exc}")
 
 
 def find_workspace_images(datasets_root, workspace, image_exts):
@@ -117,24 +130,29 @@ def read_coco_annotations(xml_path, image_width, image_height, categories):
 
 
 def export_coco(records, voc_dir, workspace, classes, target, train_pct, valid_pct, progress_cb=None, augment=None,
-                preprocess=None, rng=random):
+                preprocess=None, rng=random, tags=None):
     """Export indexed workspace images and VOC annotations as COCO JSON."""
     if not records:
         raise ValueError(f'No images found for workspace {workspace} in datasetsInput')
 
-    rng.shuffle(records)
     total = len(records)
     processed = 0
-    train_count = int(round(total * (train_pct / 100.0)))
-    valid_count = int(round(total * (valid_pct / 100.0)))
-    if train_count + valid_count > total:
-        valid_count = max(0, total - train_count)
+    if tags is not None:
+        train_part, valid_part, test_part = split_tags.partition(records, lambda r: r['filename'], tags, train_pct, valid_pct, rng)
+        splits = {'train': train_part, 'val': valid_part, 'test': test_part}
+    else:
+        rng.shuffle(records)
+        train_count = int(round(total * (train_pct / 100.0)))
+        valid_count = int(round(total * (valid_pct / 100.0)))
+        if train_count + valid_count > total:
+            valid_count = max(0, total - train_count)
 
-    splits = {
-        'train': records[:train_count],
-        'val': records[train_count:train_count + valid_count],
-        'test': records[train_count + valid_count:]
-    }
+        splits = {
+            'train': records[:train_count],
+            'val': records[train_count:train_count + valid_count],
+            'test': records[train_count + valid_count:]
+        }
+    exported = {'train': [], 'valid': [], 'test': []}
     categories = {name: index + 1 for index, name in enumerate(classes)}
     xml_root = voc_dir
 
@@ -181,6 +199,7 @@ def export_coco(records, voc_dir, workspace, classes, target, train_pct, valid_p
             xml_path = os.path.join(xml_root, record['base'] + '.xml')
             annotations = read_coco_annotations(xml_path, src_w, src_h, categories)
             if keep:
+                exported['valid' if split_name == 'val' else split_name].append(output_name)
                 coco['images'].append({
                     'id': image_id,
                     'file_name': output_name,
@@ -231,11 +250,12 @@ def export_coco(records, voc_dir, workspace, classes, target, train_pct, valid_p
         with open(json_path, 'w', encoding='utf-8') as json_file:
             json.dump(coco, json_file, indent=2)
 
+    _save_manifest(target, workspace, exported)
     return target
 
 
 def export_yolo(records, labels_dir, workspace, classes, target, train_pct, valid_pct, progress_cb=None, augment=None,
-                preprocess=None, rng=random):
+                preprocess=None, rng=random, tags=None):
     """Export the workspace's YOLO labels as a train/val/test split, pulling
     source images straight from datasetsInput (never from a copied folder)."""
     images_by_base = {r['base']: r['source'] for r in records}
@@ -249,17 +269,21 @@ def export_yolo(records, labels_dir, workspace, classes, target, train_pct, vali
     if not pairs:
         raise ValueError(f'No labeled images found for workspace {workspace}')
 
-    rng.shuffle(pairs)
     n = len(pairs)
-    n_train = int(round(n * (train_pct / 100.0)))
-    n_valid = int(round(n * (valid_pct / 100.0)))
-    if n_train + n_valid > n:
-        n_valid = max(0, n - n_train)
-    splits = {
-        'train': pairs[:n_train],
-        'val': pairs[n_train:n_train + n_valid],
-        'test': pairs[n_train + n_valid:]
-    }
+    if tags is not None:
+        train_part, valid_part, test_part = split_tags.partition(pairs, lambda p: p[0], tags, train_pct, valid_pct, rng)
+        splits = {'train': train_part, 'val': valid_part, 'test': test_part}
+    else:
+        rng.shuffle(pairs)
+        n_train = int(round(n * (train_pct / 100.0)))
+        n_valid = int(round(n * (valid_pct / 100.0)))
+        if n_train + n_valid > n:
+            n_valid = max(0, n - n_train)
+        splits = {
+            'train': pairs[:n_train],
+            'val': pairs[n_train:n_train + n_valid],
+            'test': pairs[n_train + n_valid:]
+        }
 
     processed = 0
     for split_name, split_pairs in splits.items():
@@ -325,27 +349,31 @@ def export_yolo(records, labels_dir, workspace, classes, target, train_pct, vali
     except Exception:
         pass
 
+    _save_manifest(target, workspace, {('valid' if k == 'val' else k): [p[0] for p in v] for k, v in splits.items()})
     return target
 
 
 def export_voc(records, voc_dir, workspace, target, train_pct, valid_pct, progress_cb=None, augment=None,
-               preprocess=None, rng=random):
+               preprocess=None, rng=random, tags=None):
     """Export indexed workspace images and their VOC XML annotations."""
     images_found = [r['source'] for r in records]
 
     if not images_found:
         raise ValueError(f'No images found for workspace {workspace} in datasetsInput')
 
-    rng.shuffle(images_found)
     n = len(images_found)
-    n_train = int(round(n * (train_pct / 100.0)))
-    n_valid = int(round(n * (valid_pct / 100.0)))
-    if n_train + n_valid > n:
-        n_valid = max(0, n - n_train)
+    if tags is not None:
+        train_imgs, valid_imgs, test_imgs = split_tags.partition(images_found, lambda p: p, tags, train_pct, valid_pct, rng)
+    else:
+        rng.shuffle(images_found)
+        n_train = int(round(n * (train_pct / 100.0)))
+        n_valid = int(round(n * (valid_pct / 100.0)))
+        if n_train + n_valid > n:
+            n_valid = max(0, n - n_train)
 
-    train_imgs = images_found[:n_train]
-    valid_imgs = images_found[n_train:n_train + n_valid]
-    test_imgs = images_found[n_train + n_valid:]
+        train_imgs = images_found[:n_train]
+        valid_imgs = images_found[n_train:n_train + n_valid]
+        test_imgs = images_found[n_train + n_valid:]
 
     processed = 0
     for split_name, imgs_list in (('train', train_imgs), ('valid', valid_imgs), ('test', test_imgs)):
@@ -391,4 +419,5 @@ def export_voc(records, voc_dir, workspace, target, train_pct, valid_pct, progre
             if progress_cb:
                 progress_cb(processed, n, f'Exporting Pascal VOC... {processed}/{n}')
 
+    _save_manifest(target, workspace, {'train': train_imgs, 'valid': valid_imgs, 'test': test_imgs})
     return target

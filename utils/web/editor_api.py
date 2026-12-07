@@ -1,5 +1,5 @@
 """
-The annotation editor routes: /api/ws/<dataset>/... (pictures, annotations, classes).
+The annotation editor routes: /api/ws/<dataset>/... (pictures, annotations, split tags, classes).
 
 Every call builds a `Workspace` (editing.py) for the dataset in the URL; a name that is not a dataset of this
 installation is a 404. `guard(request)` is the sign-in / header check of app.py.
@@ -73,6 +73,11 @@ def routes(guard, base_dir):
             return {"ok": True, "images": ws.images(), "annotated": ws.annotated()}
         return await run(request, work)
 
+    async def tag(request):
+        name = request.path_params["name"]
+        data = await body_of(request)
+        return await run(request, lambda ws: ws.set_tag(name, data.get("tag")))
+
     async def classes(request):
         if request.method == "GET":
             return await run(request, lambda ws: {"classes": ws.class_info()})
@@ -97,6 +102,7 @@ def routes(guard, base_dir):
         Route(base + "/image/{name}", image),
         Route(base + "/annotations/{name}", annotations, methods=["GET", "PUT"]),
         Route(base + "/images/{name}", delete_image, methods=["DELETE"]),
+        Route(base + "/tag/{name}", tag, methods=["PUT"]),
         Route(base + "/by-class", by_class),
         Route(base + "/classes", classes, methods=["GET", "POST"]),
         Route(base + "/classes/{class_name}", class_item, methods=["DELETE"]),

@@ -22,6 +22,7 @@ from .. import augment_sample as sample
 from .. import augmentation as aug
 from .. import dataset_export as de
 from .. import export as ex
+from .. import split_tags
 from .. import export_preprocess as pre
 from .. import workspace_manager as wm
 from ..augmentation import Augmenter
@@ -242,16 +243,17 @@ def run_dataset_export(ws, job, req, parsed, downloads, user):
 
     seed = config.seed if config is not None else None
     rng = random.Random(seed)
+    tags = split_tags.Tags(split_tags.path_for(ws.base_dir, ws.name))      # a picture keeps its part from one export to the next
     progress = lambda done, total, text=None: job.progress(done, total, text or f"Exporting ... {done} / {total}")
     if fmt == "yolo":                                           # read-only on the annotations: saving goes on meanwhile
         de.export_yolo(records, ws.labels, ws.name, ws.classes.get_classes(), target, train, valid, progress,
-                       augment=augmenter, preprocess=use_pre, rng=rng)
+                       augment=augmenter, preprocess=use_pre, rng=rng, tags=tags)
     elif fmt == "voc":
         de.export_voc(records, ws.voc, ws.name, target, train, valid, progress, augment=augmenter,
-                      preprocess=use_pre, rng=rng)
+                      preprocess=use_pre, rng=rng, tags=tags)
     else:
         de.export_coco(records, ws.voc, ws.name, ws.classes.get_classes(), target, train, valid, progress,
-                       augment=augmenter, preprocess=use_pre, rng=rng)
+                       augment=augmenter, preprocess=use_pre, rng=rng, tags=tags)
     extra = [note] if note else []
     if use_pre is not None:
         extra.append("Preprocessing: " + ", ".join(use_pre.describe()))

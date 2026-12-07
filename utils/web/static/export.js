@@ -303,7 +303,7 @@ export async function openExportDataset(ed) {
     section(null, 'Format',
       h('div', { class: 'inline' }, h('span', { class: 'muted' }, 'Format'), fmt, count),
       h('div', { class: 'muted', style: 'margin-top:8px;font-size:12px' }, 'The export is downloaded to this device as a .zip. Nothing is kept on the server.')),
-    section(1, 'Train / Valid / Test split', h('p', { class: 'muted' }, 'Drag the two handles, or type the percentages. Pictures are picked at random.'), split.node),
+    section(1, 'Train / Valid / Test split', h('p', { class: 'muted' }, 'Drag the two handles, or type the percentages. A picture that already has a split tag keeps its part; the others are picked at random and keep the part they get. The folder also gets jelibox_splits.json, which Add Workspace reads back.'), split.node),
     section(2, 'Preprocessing', h('p', { class: 'muted' }, 'Applied to every exported picture (the augmented ones too). The labels move with the pixels, and your original pictures are never changed.'),
       h('label', { class: 'check big' }, orient, ' Auto-Orient'),
       h('p', { class: 'muted', style: 'font-size:12px;margin:0 0 8px 26px' }, 'Discard the EXIF rotation tag and save the pictures upright, so every program shows them the way you annotated them.'),

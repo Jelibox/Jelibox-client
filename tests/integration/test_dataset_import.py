@@ -15,6 +15,7 @@ from utils import workspace_manager as wm                       # noqa: E402
 from utils import dataset_import as di                          # noqa: E402
 from utils import archive_support                               # noqa: E402
 from utils import model_bundle, run_state                       # noqa: E402
+from utils import split_tags                                    # noqa: E402
 
 SIZE = (200, 100)
 
@@ -89,6 +90,80 @@ class NewWorkspaceTests(Base):
         folder = os.path.join(ctx.datasets, result["instance_name"])
         self.assertEqual(sorted(os.listdir(folder)), ["p-1.png", "p-2.png"])
         self.assertIn("<filename>p-1.png</filename>", self.voc("p-1"))
+
+
+class SplitTagTests(Base):
+    """The train / valid / test part of a picture travels with it: from a Jelibox export (jelibox_splits.json) or from
+    the folder names of a dataset made by another tool."""
+
+    def tags(self, ws):
+        return split_tags.Tags(os.path.join(ctx.root, "YOLOdataset", ws, "splits.json")).get()
+
+    def split_folders(self):
+        made = {}
+        for part, count in (("train", 3), ("valid", 2), ("test", 1)):
+            folder = os.path.join(self.src, part, "images")
+            names = make_images(folder, count=count, size=SIZE)
+            # make_images numbers its pictures from 1 in every folder: rename so the names differ between parts
+            for i, n in enumerate(names):
+                new = f"{part}_{i}.png"
+                os.rename(os.path.join(folder, n), os.path.join(folder, new))
+                made[new[:-4]] = part
+        return made
+
+    def test_the_folder_names_give_the_tags(self):
+        made = self.split_folders()
+        ws = self.workspace("tagfolders")
+        result = di.import_dataset(self.src, ws)
+        self.assertEqual(self.tags(ws), made)
+        self.assertEqual(result["split_tags"], {"train": 3, "valid": 2, "test": 1})
+
+    def test_a_single_folder_called_test_proves_nothing(self):
+        make_images(os.path.join(self.src, "test"), count=3, size=SIZE)
+        ws = self.workspace("tagone")
+        result = di.import_dataset(self.src, ws)
+        self.assertEqual(self.tags(ws), {})
+        self.assertIsNone(result["split_tags"])
+
+    def test_the_manifest_of_an_export_wins_over_the_folders(self):
+        made = self.split_folders()
+        moved = dict(made)
+        moved["train_0"] = "test"                                     # the export said so, whatever folder it is in
+        split_tags.write_manifest(self.src, {"train": [n + ".png" for n, p in moved.items() if p == "train"],
+                                             "valid": [n + ".png" for n, p in moved.items() if p == "valid"],
+                                             "test": [n + ".png" for n, p in moved.items() if p == "test"]})
+        ws = self.workspace("tagmanifest")
+        di.import_dataset(self.src, ws)
+        self.assertEqual(self.tags(ws), moved)
+
+    def test_the_manifest_is_not_taken_for_a_coco_file(self):
+        make_images(self.src, count=2, size=SIZE)
+        split_tags.write_manifest(self.src, {"train": ["img1.png"], "valid": ["img2.png"]})
+        scan = di.scan_dataset_folder(self.src)
+        self.assertEqual(scan["coco"], [])
+        self.assertTrue(scan["split_manifest"].endswith(split_tags.MANIFEST_NAME))
+
+    def test_a_prefix_renames_the_tags_with_the_pictures(self):
+        self.split_folders()
+        ws = self.workspace("tagprefix")
+        di.import_dataset(self.src, ws, prefix="n-")
+        tags = self.tags(ws)
+        self.assertEqual(sorted(tags), [f"n-{i}" for i in range(1, 7)])
+        self.assertEqual(sorted(tags.values()), ["test", "train", "train", "train", "valid", "valid"])
+
+    def test_images_without_any_hint_get_no_tags(self):
+        make_images(self.src, count=3, size=SIZE)
+        ws = self.workspace("tagnone")
+        self.assertIsNone(di.import_dataset(self.src, ws)["split_tags"])
+        self.assertEqual(self.tags(ws), {})
+
+    def test_the_summary_before_adding_tells_about_the_tags(self):
+        from utils.web import importing
+        self.split_folders()
+        self.assertEqual(importing.summarize(self.src)["split_tags"], {"train": 3, "valid": 2, "test": 1})
+        plain = tempfile.mkdtemp()
+        make_images(plain, count=2, size=SIZE)
+        self.assertIsNone(importing.summarize(plain)["split_tags"])
 
 
 class ArchiveTests(Base):

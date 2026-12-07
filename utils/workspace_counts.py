@@ -7,14 +7,16 @@ the Refresh button of a Train window (that workspace). Nothing counts by itself.
 real files when it starts, so a stale number here never changes what is trained.
 
 Per workspace: images (all pictures in its dataset folders, and per folder), labelled (pictures with at least one
-box), background (pictures saved with nothing in them), boxes (per class), counted (when).
+box), background (pictures saved with nothing in them), boxes (per class), counted (when), tags / tags_background
+(how many of the labelled / background pictures are tagged train, valid, test or not at all: utils/split_tags.py).
 """
 import json
 import os
+import random
 import threading
 import time
 
-from . import head_data
+from . import head_data, split_tags
 from . import workspace_manager as wm
 
 _lock = threading.Lock()
@@ -57,8 +59,27 @@ def compute(workspace, instances=None):
     folders = [wm.instance_path(name) for name in instances]
     pairs, empty = head_data.scan_labels(folders, labels_folder(workspace))
     classes = wm.existing_classes_for_workspace(workspace) or []
+    store = tags_of(workspace)
     return {"images": sum(per_instance.values()), "instances": per_instance, "labelled": len(pairs),
-            "background": len(empty), "boxes": head_data.class_counts(pairs, len(classes)), "counted": time.time()}
+            "background": len(empty), "boxes": head_data.class_counts(pairs, len(classes)), "counted": time.time(),
+            "tags": store.counts([p[0] for p in pairs]), "tags_background": store.counts([p[0] for p in empty])}
+
+
+def tags_of(workspace):
+    """The split tags of a workspace (YOLOdataset/<workspace>/splits.json)."""
+    return split_tags.Tags(split_tags.path_for(wm.BASE_DIR, workspace))
+
+
+def give_tags(workspace, valid_pct=20, test_pct=0, shuffle=False, background=False):
+    """Give a tag to every labelled picture of the workspace that has none (and to the background ones when `background`),
+    at the shares of the Train window: by position, or mixed with `shuffle`. Tags that exist are kept."""
+    folders = [wm.instance_path(name) for name in wm.list_workspaces().get(workspace, [])]
+    pairs, empty = head_data.scan_labels(folders, labels_folder(workspace))
+    items = sorted(pairs + empty, key=lambda p: head_data._natural(os.path.basename(p[0]))) if background else pairs
+    if len(items) >= 2:
+        split_tags.tag_untagged(tags_of(workspace), [p[0] for p in items],
+                                split_tags.fractions_to_targets(valid_pct / 100, test_pct / 100),
+                                random.Random(time.time_ns()) if shuffle else None)
 
 
 def get(workspace):
@@ -76,7 +97,10 @@ def get_or_empty(workspace):
     return get(workspace) or dict(EMPTY)
 
 
-def recount(workspace):
+def recount(workspace, tag=None):
+    """Count a workspace again; `tag` (a dict for give_tags) also gives a tag to the pictures that have none."""
+    if tag:
+        give_tags(workspace, **tag)
     stats = compute(workspace)
     with _lock:
         data = _read()

@@ -21,6 +21,7 @@ export function openEditor(root, instance, env) {
     hidden: new Set(), showText: true, undo: [], redo: [], prev: null, unreviewed: new Set(),
     view: { scale: 1, ox: 0, oy: 0 }, mouse: null, drag: null, space: false,
     dirty: false, saveState: 'idle', timer: null, busy: false, closed: false, filter: '', gen: 0,
+    tag: null, tagCounts: null,                 // the picture's split tag (train / valid / test) and the counts of this dataset
   };
   let saveChain = Promise.resolve(true);
   let frame = 0;
@@ -63,7 +64,14 @@ export function openEditor(root, instance, env) {
   const classList = h('div', { class: 'ed-classes' });
   const visList = h('div', { class: 'ed-vis' });
   const textBtn = h('button', { class: 'btn small', onclick: () => { S.showText = !S.showText; textBtn.textContent = S.showText ? 'Hide label text' : 'Show label text'; redraw(); } }, 'Hide label text');
+  // the split tag of the picture: which part (train / valid / test) it goes to in every training and export
+  const TAGS = [['train', 'Train'], ['valid', 'Valid'], ['test', 'Test']];
+  const tagButtons = TAGS.map(([key, label]) => h('button', { class: 'btn small tagbtn', 'data-tag': key, onclick: () => setTag(key),
+    title: `Tag this picture ${key}. Click it again to take the tag off.` }, label));
+  const tagNote = h('div', { class: 'ed-tagnote' });
   const left = h('div', { class: 'ed-left' },
+    h('div', { class: 'ed-sec' }, h('span', {}, 'SPLIT TAG')),
+    h('div', { class: 'ed-tags' }, ...tagButtons), tagNote,
     h('div', { class: 'ed-sec' }, h('span', {}, 'CLASSES'), h('span', { class: 'spacer' }),
       h('button', { class: 'btn small primary', title: 'Add a class', onclick: () => addClassDialog() }, '+'),
       h('button', { class: 'btn small danger', title: 'Delete the selected class', onclick: () => deleteClassDialog() }, '−')),
@@ -219,13 +227,28 @@ export function openEditor(root, instance, env) {
       const [a, im] = await Promise.all([api(`ws/${enc(S.instance)}/annotations/${enc(name)}`), loadImg(imageUrl(name))]);
       if (gen !== S.gen) return;
       S.idx = i; S.name = name; S.img = im; S.w = a.width; S.h = a.height;
-      S.bboxes = a.bboxes; S.polygons = a.polygons; S.version = a.version; S.masks = [];
+      S.bboxes = a.bboxes; S.polygons = a.polygons; S.version = a.version; S.masks = []; S.tag = a.tag || null;
       S.undo = []; S.redo = []; clearSelection(); S.preview = []; S.maskPts = []; S.dirty = false; S.saveState = 'idle';
       try { localStorage.setItem('jelibox-last-' + S.instance, name); } catch (e) { /* private mode */ }
-      fit(); renderImages(); updatePanels();
+      fit(); renderImages(); renderTags(); updatePanels();
     } catch (err) {
       say(err.message);
     } finally { S.busy = false; }
+  }
+
+  function renderTags() {
+    for (const b of tagButtons) b.classList.toggle('on', b.dataset.tag === S.tag);
+    const c = S.tagCounts;
+    tagNote.textContent = c ? `This dataset: ${c.train} train · ${c.valid} valid · ${c.test} test` + (c.untagged ? ` · ${c.untagged} without a tag` : '') : '';
+  }
+
+  async function setTag(key) {
+    if (!S.name || S.busy) return;
+    try {
+      const res = await api(`ws/${enc(S.instance)}/tag/${enc(S.name)}`, 'PUT', { tag: S.tag === key ? null : key });
+      S.tag = res.tag || null; S.tagCounts = res.counts;
+      renderTags(); updateInfo();
+    } catch (err) { say(err.message); }
   }
 
   async function go(i) {
@@ -757,7 +780,7 @@ export function openEditor(root, instance, env) {
     for (const p of S.polygons) (S.hidden.has(p[1]) ? hidden++ : visible++);
     const lines = [sep, ` IMAGE ${S.idx + 1} / ${total}`, ` ${S.name}`, ` ${S.w}×${S.h} px   Scale: ${S.view.scale.toFixed(2)}×`, sep,
       ' DATASET PROGRESS', ` ${done} / ${total} annotated (${total ? (100 * done / total).toFixed(1) : 0}%)`, ` ${total - done} remaining`, sep,
-      ` CLASS  ${S.curClass || '-'}  (${S.classes.length} in all)`, ' ANNOTATIONS',
+      ` SPLIT  ${S.tag || 'no tag'}`, ` CLASS  ${S.curClass || '-'}  (${S.classes.length} in all)`, ' ANNOTATIONS',
       ` Total:    ${S.bboxes.length + S.polygons.length}`, `    BBoxes:  ${S.bboxes.length}`, `    Polygon: ${S.polygons.length}`,
       ` Visible:  ${visible}` + (hidden ? `   Hidden: ${hidden}` : ''), ` Mode:     ${S.mode.toUpperCase()}`];
     // the size of every object in this picture, in original pixels (a polygon through its bounding box)
@@ -864,7 +887,7 @@ export function openEditor(root, instance, env) {
   (async function start() {
     try {
       const info0 = await api(`ws/${enc(instance)}`);
-      S.images = info0.images; S.annotated = new Set(info0.annotated); S.classes = info0.classes;
+      S.images = info0.images; S.annotated = new Set(info0.annotated); S.classes = info0.classes; S.tagCounts = info0.tag_counts || null;
       S.curClass = S.classes.length ? S.classes[0].name : null;
       if (!S.images.length) { say('This dataset has no pictures.'); env.home(); return; }
       renderClasses(); renderClassFilter(); renderVisibility(); resize();

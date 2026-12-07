@@ -18,7 +18,7 @@ import time
 from collections import deque
 
 from .. import augmentation as aug
-from .. import head_data, model_bundle, process_guard, run_state, workspace_counts
+from .. import head_data, model_bundle, process_guard, run_state, split_tags, workspace_counts
 from .. import workspace_manager as wm
 from ..train_support import (DEFAULT_IMGSZ, DEFAULT_WEIGHTS, DEFAULT_YOLO, HEAD_FILE, MODEL_FILE, PREFIX, RUN_NAME,
                              STOCK_WEIGHTS, STOCK_YOLO, TrainProcess, build_job, build_yolo_job, default_command,
@@ -120,6 +120,7 @@ class TrainingManager:
         return {
             "resume": resume, "checkpoint": checkpoint,
             "workspace": ws.name, "task": task, "classes": classes, "counts": counts, "min_labelled": MIN_LABELLED,
+            "tag_counts": workspace_counts.tags_of(ws.name).counts(),
             "has_model": os.path.isfile(model_path),
             "has_head": os.path.isfile(os.path.join(ws.base_dir, "models", ws.name, HEAD_FILE)),
             "defaults": {"base": DEFAULT_YOLO[task], "detector": DEFAULT_WEIGHTS, "imgsz": 640,
@@ -314,7 +315,8 @@ class TrainingManager:
                              freeze=freeze, weight_decay=weight_decay, val_fraction=valid / 100, test_fraction=test / 100,
                              shuffle=bool(req.get("shuffle")), split_seed=int(time.time()),
                              background=bool(counts.get("background")) and bool(req.get("background")),
-                             out_dir=run_dir, augment=aug.config_to_dict(config) if config is not None else None)
+                             out_dir=run_dir, augment=aug.config_to_dict(config) if config is not None else None,
+                             splits_file=split_tags.path_for(ws.base_dir, ws.name))
         return job, run_dir, (model_path if resume else base)
 
     def _head_job(self, ws, req, folders, model_folder, epochs, batch, lr, confirmed):

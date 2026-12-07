@@ -311,6 +311,7 @@ function addWorkspace(existing) {
       const parts = [];
       if (sc.images) parts.push(sc.format ? `${sc.images} picture(s), ${sc.annotation_files} ${label} annotation file(s), ${found.length} class(es): ${found.slice(0, 8).join(', ')}${found.length > 8 ? ' ...' : ''}` : `${sc.images} picture(s), no annotations: they are added unannotated.`);
       if (sc.videos) parts.push(`${sc.videos} video(s): their frames become pictures without annotations.`);
+      if (sc.split_tags) parts.push(`✓ The pictures keep their split: ${sc.split_tags.train} train, ${sc.split_tags.valid} valid, ${sc.split_tags.test} test.`);
       if (sc.model) parts.push(`✓ A saved training run was found (epoch ${sc.model.epoch} of ${sc.model.epochs}). It is put in this workspace's models folder, and the Train window offers to go on from there.`);
       if (sc.yolo_unnamed) parts.push('⚠ No class name file (classes.txt / obj.names / data.yaml): the classes import as class_0, class_1 ...');
       if (sc.duplicates) parts.push(`⚠ ${sc.duplicates} picture(s) share a file name with another one: only one of each name is imported.`);
@@ -370,6 +371,7 @@ function addWorkspace(existing) {
         const r = job.result;
         toast((r.instance_name ? `Added ${r.image_count} picture(s) to ${r.instance_name}` + (r.annotated_count ? `, ${r.annotated_count} annotated` : '') + '.' : '')
           + (r.shrink ? ` Pictures ${mb(r.shrink.from_bytes)} → ${mb(r.shrink.to_bytes)}.` : '')
+          + (r.split_tags ? ` Split tags: ${r.split_tags.train} train, ${r.split_tags.valid} valid, ${r.split_tags.test} test.` : '')
           + (r.model ? `${r.instance_name ? ' ' : ''}Saved training run installed (epoch ${r.model.epoch} of ${r.model.epochs}): open Train to resume.` : ''));
       }
       await reloadWorkspaces();

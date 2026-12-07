@@ -20,6 +20,7 @@ import threading
 import time
 
 from .. import dataset_import as di
+from .. import split_tags
 from .. import workspace_manager as wm
 from ..archive_support import find_archives, forget_stale, free_bytes, safe_parts, unpack_all     # free_bytes: the upload routes use it from here
 
@@ -212,6 +213,7 @@ def summarize(folder, workspace=None, progress=None, extra_folders=()):
         "yolo_unnamed": bool(fmt == "yolo" and not di.yolo_classes_resolved(scan)),
         "video_frames": sum(p["frames"] for p in di.probe_videos(scan["videos"])) if n_videos else 0,
         "locked_classes": None, "skipped_classes": [], "model": model,
+        "split_tags": (lambda brought: split_tags.count(brought.values()) if brought else None)(di.split_tags_of(scan)),
     }
     locked = wm.existing_classes_for_workspace(workspace) if workspace else None
     if locked:

@@ -18,7 +18,7 @@ import os
 import threading
 
 from .. import annotation_io as aio
-from .. import workspace_config, workspace_manager as wm
+from .. import split_tags, workspace_config, workspace_manager as wm
 from ..class_manager import ClassManager
 
 IMAGE_TYPES = (".jpg", ".jpeg", ".png")
@@ -126,6 +126,7 @@ class Workspace:
         self.input = wm.instance_path(self.instance)
         self.voc = os.path.join(base_dir, "vocdataset", name)
         self.labels = os.path.join(base_dir, "YOLOdataset", name, "labels")
+        self.tags = split_tags.Tags(split_tags.path_for(base_dir, name))      # train / valid / test of every picture of the workspace
         os.makedirs(self.voc, exist_ok=True)
         os.makedirs(self.labels, exist_ok=True)
         self.classes = class_manager(base_dir, name)
@@ -174,8 +175,20 @@ class Workspace:
 
     def open_info(self, progress_cb=None):
         aio.sync_yolo_labels(self.voc, self.labels, self.classes.get_classes(), progress_cb)
-        return {"instance": self.instance, "workspace": self.name, "images": self.images(),
-                "annotated": self.annotated(), "classes": self.class_info()}
+        images = self.images()
+        return {"instance": self.instance, "workspace": self.name, "images": images,
+                "annotated": self.annotated(), "classes": self.class_info(), "tag_counts": self.tags.counts(images)}
+
+    def set_tag(self, name, tag):
+        """Tag a picture train / valid / test (None removes the tag). Returns the tag and the counts of this dataset."""
+        self.path(name)
+        try:
+            self.tags.update({name: tag})
+        except ValueError as exc:
+            raise EditError(str(exc))
+        except OSError as exc:
+            raise EditError(str(exc))
+        return {"tag": self.tags.tag_of(name), "counts": self.tags.counts(self.images())}
 
     # ---------------------------------------------------------------- annotations
     def load(self, name):
@@ -190,6 +203,7 @@ class Workspace:
             except Exception:
                 raise EditError("The annotation file of this picture is damaged.")
         return {"name": name, "width": width, "height": height, "version": self.version(name),
+                "tag": self.tags.tag_of(name),
                 "bboxes": [list(b) for b in boxes],
                 "polygons": [[[list(p) for p in pts], cls] for pts, cls in polygons]}
 
@@ -283,6 +297,10 @@ class Workspace:
                     os.remove(target)
                 except FileNotFoundError:
                     pass
+        try:
+            self.tags.update({name: None})
+        except OSError:
+            pass
 
     # ---------------------------------------------------------------- classes
     def class_info(self):

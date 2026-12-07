@@ -60,16 +60,18 @@ export async function openTrain(ed) {
 
     // --- data
     const dataInfo = h('div', {}), counted = h('span', { class: 'muted', style: 'font-size:12px' }), notes = h('div', { style: 'color:var(--amber);font-size:12px' });
-    const refresh = h('button', { class: 'btn small', onclick: recount }, '⟳ Refresh');
+    const refresh = h('button', { class: 'btn small', onclick: recount, title: 'Count the pictures again, and give a tag (train / valid / test) to the pictures that have none' }, '⟳ Refresh');
+    const resetTags = h('button', { class: 'btn small', onclick: resetAllTags, title: 'Take the train / valid / test tag off every picture of this workspace' }, 'Reset tags');
+    const tagInfo = h('div', { class: 'muted', style: 'font-size:12px;margin:2px 0 6px;white-space:pre-line' });
     const valShare = h('input', { type: 'number', min: 5, max: 50, value: 20, onchange: () => drawData() });
     const split = splitBar({ train: 70, valid: 20, onChange: () => drawData() });
     const bg = h('input', { type: 'checkbox', onchange: () => drawData() }); bg.checked = !!background();
     const bgLabel = h('label', { class: 'check' }, bg, h('span', {}));
-    const shuffle = h('input', { type: 'checkbox' });
+    const shuffle = h('input', { type: 'checkbox', title: 'Applies to the pictures that get a tag now. Pictures that already have a tag keep it (Reset tags first to mix them all).' });
     const headVal = h('div', { class: 'inline' }, h('span', { class: 'muted' }, 'Validation share (last images)'), valShare, '%');
-    const yoloSplit = h('div', {}, split.node, bgLabel, h('label', { class: 'check' }, shuffle, ' Mix the pictures before splitting (random)'));
+    const yoloSplit = h('div', {}, split.node, bgLabel, h('label', { class: 'check' }, shuffle, ' Mix the pictures before tagging them (random)'));
     const dataCard = h('div', { class: 'xcard' }, h('div', { class: 'xhead' }, h('b', {}, 'DATA')), dataInfo,
-      h('div', { class: 'inline', style: 'margin:6px 0' }, refresh, counted), headVal, yoloSplit, notes);
+      h('div', { class: 'inline', style: 'margin:6px 0' }, refresh, resetTags, counted), tagInfo, headVal, yoloSplit, notes);
 
     function drawData() {
       const n = labelled();
@@ -78,6 +80,7 @@ export async function openTrain(ed) {
       bgLabel.lastChild.textContent = ` Use the ${background()} pictures with nothing in them as background (they teach the model what is NOT there)`;
       bgLabel.style.display = kind === 'yolo' && background() ? '' : 'none';
       if (!c.counted) { dataInfo.textContent = 'The pictures of this workspace were not counted yet.'; notes.textContent = ''; split.setTotal(0); return; }
+      drawTags();
       let text = `${n} labelled images`;
       if (n >= 2) {
         let tr, va, te;
@@ -103,10 +106,36 @@ export async function openTrain(ed) {
       if (unused.length && used.length) ns.push('No examples yet for: ' + unused.join(', ') + ' (it will not learn them).');
       notes.textContent = ns.join('  ');
     }
+    // the split tags the pictures carry: a picture keeps its part (train / valid / test) from one training or export to the next
+    function drawTags() {
+      const t = info.tag_counts || { train: 0, valid: 0, test: 0 };
+      const tagged = t.train + t.valid + t.test;
+      const wanted = labelled() + (bg.checked ? background() : 0);
+      const missing = Math.max(0, wanted - tagged);
+      tagInfo.hidden = kind !== 'yolo';
+      tagInfo.textContent = tagged
+        ? `Split tags: ${t.train} train · ${t.valid} valid · ${t.test} test` + (c.counted && missing ? ` · about ${missing} without a tag yet (Refresh, or the training itself, gives them one).` : '.')
+          + '\nThe training uses the tags. The shares above and Mix only decide the tag of pictures that have none.'
+        : 'No picture has a split tag yet: the training gives them one (by the shares above, mixed if ticked) and keeps it for the next time.';
+    }
+    async function resetAllTags() {
+      if (!await confirmBox('Reset tags', 'Take the train / valid / test tag off every picture of this workspace? The next training or export tags them again (by the shares in this window, mixed if ticked).', 'Reset tags', true)) return;
+      resetTags.disabled = true;
+      try {
+        const started = await api(`${base}/train/reset-tags`, 'POST', {});
+        await watchJob('Removing the split tags', started);
+        const fresh = await api(`${base}/train?polygon=${ed.polygon() ? 1 : 0}`);
+        Object.assign(info, fresh); Object.assign(c, fresh.counts);
+      } catch (err) { toast(err.message); }
+      resetTags.disabled = false;
+      drawData();
+    }
     async function recount() {
       refresh.disabled = true; refresh.textContent = 'Counting ...';
       try {
-        const started = await api(`${base}/train/recount`, 'POST', {});
+        const g = split.get();
+        const tag = kind === 'yolo' ? { valid_pct: g.valid, test_pct: Math.max(0, 100 - g.train - g.valid), shuffle: shuffle.checked, background: bg.checked && !!background() } : undefined;
+        const started = await api(`${base}/train/recount`, 'POST', { tag });
         await watchJob('Counting the pictures', started);
         const fresh = await api(`${base}/train?polygon=${ed.polygon() ? 1 : 0}`);
         Object.assign(info, fresh); Object.assign(c, fresh.counts);

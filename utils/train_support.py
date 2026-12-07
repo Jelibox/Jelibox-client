@@ -71,9 +71,11 @@ def build_job(*, images_folders, labels_folder, classes, weights, taps, imgsz, e
 
 def build_yolo_job(*, images_folders, labels_folder, classes, init_weights, imgsz, epochs, batch, lr, freeze,
                    val_fraction, out_dir, workers=1, weight_decay=0.0005, augment=None, test_fraction=0.0, shuffle=False,
-                   split_seed=None, background=False):
+                   split_seed=None, background=False, splits_file=None):
     """The job file of a full YOLO training (see utils/yolo_train_job.py). `augment` = an AugmentConfig as a dict
-    (augmentation.config_to_dict): the training pictures get those augmented copies before Ultralytics starts."""
+    (augmentation.config_to_dict): the training pictures get those augmented copies before Ultralytics starts.
+    `splits_file` (YOLOdataset/<workspace>/splits.json, see split_tags): the pictures go to the part they are tagged with,
+    the untagged ones get a tag there (at the shares above, mixed with `shuffle`) and keep it."""
     job = {
         "kind": "yolo", "images_folders": list(images_folders), "labels_folder": labels_folder,
         "classes": list(classes), "init_weights": init_weights, "imgsz": int(imgsz), "epochs": int(epochs),
@@ -85,6 +87,8 @@ def build_yolo_job(*, images_folders, labels_folder, classes, init_weights, imgs
         job["augment"] = augment
     if background:
         job["background"] = True
+    if splits_file:
+        job["splits_file"] = splits_file
     if test_fraction:
         job["test_fraction"] = float(test_fraction)
     if shuffle:

@@ -1,5 +1,5 @@
 """
-What the Stream feature shares between the desktop (utils/stream_app.py) and the web (utils/web/streaming.py): the
+What the Stream feature shares with the web (utils/web/streaming.py): the
 folder the videos are kept in, the YouTube download and the cache cleaning. No tkinter, torch or web framework here.
 
 Videos live in <Jelibox>/temp/stream. A YouTube video is DOWNLOADED first and read from that file: OpenCV cannot open

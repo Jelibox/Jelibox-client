@@ -51,13 +51,9 @@ class DocumentationTests(unittest.TestCase):
         self.assertIn("revision=MODEL_REVISION", text)
 
     def test_the_big_model_is_never_loaded_at_import_or_start(self):
-        for name in ("locate_anything.py", "assistant_providers.py", "inferenceObjectDetection.py", "ModeDialogs.py",
-                     "AutoAnnotateDialog.py", "WorkspacePicker.py", "AnnotationGUI.py", "HeadTrainDialog.py", "head_data.py",
-                     "dialog_scroll.py"):
+        for name in ("locate_anything.py", "assistant_providers.py", "head_data.py"):
             text = read(os.path.join("utils", name))
-            self.assertNotRegex(text, r"^(import|from) (transformers|torch)\b.*$" if name in (
-                "locate_anything.py", "assistant_providers.py", "WorkspacePicker.py", "ModeDialogs.py",
-                "AutoAnnotateDialog.py", "HeadTrainDialog.py", "head_data.py", "dialog_scroll.py") else r"^\0$", name)
+            self.assertNotRegex(text, r"^(import|from) (transformers|torch)\b.*$", name)
             self.assertNotRegex(text, r"^engine\.load\(", name)
 
 

@@ -57,21 +57,6 @@ class CodeHealthTests(unittest.TestCase):
                     offenders.append(f"{rel}:{i}: {m.group(0)}")
         self.assertEqual(offenders, [])
 
-    def test_no_neon_leftovers_in_the_theme(self):
-        theme = read(os.path.join(REPO, "utils", "theme.py")).lower()
-        for neon in ("#00d4ff", "#00e676", "#ff1744", "#0a0e1a"):
-            self.assertFalse(neon in theme, f"old neon color {neon} is back in theme.py")
-
-    def test_gui_modules_do_not_hardcode_colors_outside_the_theme(self):
-        offenders = []
-        pat = re.compile(r"(bg|fg|background|foreground)\s*=\s*['\"]#[0-9a-fA-F]{6}['\"]")
-        for name in ("AnnotationGUI.py", "WorkspacePicker.py", "LabelAssistantDialog.py", "ScreenGuard.py",
-                     "ModeDialogs.py", "AutoAnnotateDialog.py"):
-            for i, line in enumerate(read(os.path.join(REPO, "utils", name)).splitlines(), 1):
-                if pat.search(line):
-                    offenders.append(f"{name}:{i}: {line.strip()[:90]}")
-        self.assertEqual(offenders, [], "use the C_* roles from utils/theme.py instead of literal colors")
-
 
 class BrandingTests(unittest.TestCase):
     USER_FACING = ["README.md", "index.html", "jelibox_windows_installation.bat",

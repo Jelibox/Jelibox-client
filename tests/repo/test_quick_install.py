@@ -170,7 +170,7 @@ class BootstrapRunTests(unittest.TestCase):
     def check_install_and_update(self, run, home):
         r = run()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        for rel in ("utils/theme.py", "jelibox_linux_installation.bash", "jelibox_windows_installation.bat", "assets/jelibox.ico"):
+        for rel in ("utils/server.py", "jelibox_linux_installation.bash", "jelibox_windows_installation.bat", "assets/jelibox.ico"):
             self.assertTrue(os.path.exists(os.path.join(home, rel)), rel)
         # user data must survive an update
         data = os.path.join(home, "vocdataset", "mine")
@@ -242,7 +242,7 @@ class BootstrapRunTests(unittest.TestCase):
 
         # Finished install, same version -> nothing to do (and the files are left alone)
         open(os.path.join(home, ".jelibox-ready"), "w").close()
-        marker = os.path.join(home, "utils", "theme.py")
+        marker = os.path.join(home, "utils", "server.py")
         with open(marker, "a") as f:
             f.write("\n# local edit\n")
         r = run("v1.0.0")
@@ -283,7 +283,7 @@ class BootstrapRunTests(unittest.TestCase):
         out = r.stdout + r.stderr
         self.assertEqual(r.returncode, 0, out)
         self.assertIn("git pull", out)
-        self.assertFalse(os.path.exists(os.path.join(home, "utils", "theme.py")))
+        self.assertFalse(os.path.exists(os.path.join(home, "utils", "server.py")))
 
     @unittest.skipUnless(find_bash() and shutil.which("tar"), "no working bash/tar available")
     def test_bash_fresh_install_then_update_then_up_to_date(self):

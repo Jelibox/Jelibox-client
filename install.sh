@@ -9,9 +9,10 @@
 #   3. not installed yet   -> installs the newest version fresh
 #      installed, older    -> updates it (your datasets, models and configs are never touched)
 #      installed, current  -> says so and stops
-#   4. asks what to install: the app + the web version (a server you open in a browser, also from other devices, started
-#      by a systemd USER service when the computer boots - no sudo for the service, one sudo only if your system does not
-#      let you turn on "linger" yourself), or the app only. Asked again on every install and update, so it can be changed.
+#   4. asks whether the web server (what you open in a browser, also from other devices) should start when the computer
+#      boots - a systemd USER service, no sudo for the service, one sudo only if your system does not let you turn on
+#      "linger" yourself. No = it starts when you open Jelibox from the Application Menu. Asked again on every install
+#      and update, so it can be changed.
 #   5. runs jelibox_linux_installation.bash, which installs uv if it is missing (official installer, user level),
 #      gives Jelibox its own private Python 3.12 (downloaded by uv into the Jelibox folder - your own Python is
 #      not touched, nothing is put on PATH), creates the virtual environment, installs the dependencies and adds
@@ -25,8 +26,8 @@
 #   JELIBOX_NO_INSTALL  1 = only download and unpack, do not run the installer
 #   JELIBOX_FORCE       1 = reinstall even when this version is already installed
 #   JELIBOX_GPU         nvidia | cpu = which PyTorch to install without being asked (default: you are asked)
-#   JELIBOX_WEB         yes | no = app + web version, or the app only, without being asked (default: you are asked;
-#                       Enter = what this folder had before, otherwise app + web)
+#   JELIBOX_WEB         yes | no = start the web server at boot, or not, without being asked (default: you are asked;
+#                       Enter = what this folder had before, otherwise yes)
 #   JELIBOX_ARCHIVE     path to a local .tar.gz instead of downloading (offline installs, tests)
 
 # Everything lives in one function so bash has read the whole script before running any of it.
@@ -202,7 +203,7 @@ main() {
         say "PyTorch build: $([ "$gpu" = "nvidia" ] && echo 'NVIDIA GPU (CUDA)' || echo 'CPU only')"
     fi
 
-    # App + web, or the app only? Asked on every install and update. Enter = what this folder had before, else both.
+    # Start the web server at boot? Asked on every install and update. Enter = what this folder had before, else yes.
     # JELIBOX_WEB=yes|no skips the question; the installer script asks by itself if it is started without it.
     if [ "${JELIBOX_NO_INSTALL:-}" != "1" ]; then
         local web="${JELIBOX_WEB:-}"
@@ -217,11 +218,10 @@ main() {
             [ "$before" != "no" ] || default="2"
             if [ -r /dev/tty ] && [ -w /dev/tty ]; then
                 {
-                    printf '\n\033[1;36m[Jelibox]\033[0m What do you want to install?\n'
-                    printf '          1  App + web   the desktop app, plus the web version: a server you open in a browser (also from\n'
-                    printf '                         another computer on your network). It starts by itself when this computer boots\n'
-                    printf '                         (a systemd user service; sudo is asked for only if "linger" cannot be turned on without).\n'
-                    printf '          2  App only    just the desktop app. An earlier web server of this folder is stopped and removed.\n'
+                    printf '\n\033[1;36m[Jelibox]\033[0m Start the web server when this computer boots?\n'
+                    printf '          1  Yes   a systemd user service starts it by itself, so Jelibox is always there in your browser (also\n'
+                    printf '                   from another computer on your network). sudo is asked for only if "linger" cannot be turned on without.\n'
+                    printf '          2  No    no service (an earlier one of this folder is removed); it starts when you open Jelibox from the Application Menu.\n'
                     printf '          Your choice [1/2, Enter = %s]: ' "$default"
                 } > /dev/tty
                 read -r reply < /dev/tty || reply=""
@@ -235,7 +235,7 @@ main() {
             esac
         fi
         export JELIBOX_WEB="$web"
-        say "Installing: $([ "$web" = "yes" ] && echo 'app + web version' || echo 'app only')"
+        say "Installing: $([ "$web" = "yes" ] && echo 'the web server starts at boot' || echo 'the web server starts when you open Jelibox')"
     fi
 
     if [ -z "${JELIBOX_ARCHIVE:-}" ]; then

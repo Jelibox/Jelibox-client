@@ -30,7 +30,7 @@ def workspace_images(workspace):
 
 
 def resolve(path):
-    """A stored path as a real one (relative paths are relative to the Jelibox folder, so Move Jelibox keeps them)."""
+    """A stored path as a real one (relative paths are relative to the Jelibox folder)."""
     return os.path.normpath(path if os.path.isabs(path) else os.path.join(wm.BASE_DIR, path))
 
 

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="google-site-verification" content="2dDeMeLVPGU-jXJDLVFoqY3q3CPxB_4xz4yJbas3ano"/>
-    <meta name="description" content="Jelibox is a private, local annotation tool for YOLO object detection and segmentation datasets. Import VOC, YOLO or COCO, auto-label with YOLO-World, LocateAnything, your own model or SAM 2, analyze your dataset in a dashboard, and export it augmented. Use it as a desktop app or in your browser, from any device on your network.">
+    <meta name="description" content="Jelibox is a private, local annotation tool for YOLO object detection and segmentation datasets. Import VOC, YOLO or COCO, auto-label with YOLO-World, LocateAnything, your own model or SAM 2, analyze your dataset in a dashboard, and export it augmented. Open it in your browser, from any device on your network.">
     <meta property="og:type" content="website">
     <meta property="og:title" content="Official Jelibox Website | Local image annotation with four auto-label modes">
     <meta property="og:description" content="Import any dataset, auto-label it, see what it really contains in a built-in dashboard, and export it augmented. Private, on your own machine.">
@@ -186,7 +186,7 @@
         <section class="hero">
             <div class="shell">
                 <h1>Soft to use. <em>Sharp on every object.</em></h1>
-                <p class="lead">Jelibox is a private, local workspace for building object detection and segmentation datasets. Import what you have, label it with four kinds of AI help, see what it really contains, and export it augmented, without your images ever leaving your machine. On your desktop, or from any browser on your network.</p>
+                <p class="lead">Jelibox is a private, local workspace for building object detection and segmentation datasets. Import what you have, label it with four kinds of AI help, see what it really contains, and export it augmented, without your images ever leaving your machine. In your browser, from any device on your network.</p>
                 <div class="actions">
                     <a class="button button-primary" href="#install">Get started</a>
                     <a class="button button-secondary" href="https://github.com/Jelibox/Jelibox-client" target="_blank" rel="noopener noreferrer">View on GitHub ↗</a>
@@ -273,7 +273,7 @@
                 <div class="split-text">
                     <span class="feature-tag">Browser</span>
                     <h3>The whole workflow, on your network.</h3>
-                    <p>Open <code>http://localhost:8420</code> on the server, or <code>http://&lt;server address&gt;:8420</code> from another device. Sign in, and everything the desktop does is there.</p>
+                    <p>Open <code>http://localhost:8420</code> on the server, or <code>http://&lt;server address&gt;:8420</code> from another device. Sign in and start annotating.</p>
                     <ul>
                         <li>Sign in with your own account; the admin adds the others</li>
                         <li>Annotate, auto-label with all four modes, train, analyze and export, all in the page</li>
@@ -299,7 +299,7 @@
                 </div>
                 <div class="shot"><img src="assets/web-workspaces.png" alt="The web version's workspace page with six tiles for CPU, RAM, temperatures, GPU and storage" width="1440" height="900" loading="lazy"></div>
             </div>
-            <p class="install-note">The web page uses plain HTTP, so keep it on a network you trust. Choose <b>App + web</b> when the installer asks; <b>App only</b> installs just the desktop window.</p>
+            <p class="install-note">The web page uses plain HTTP, so keep it on a network you trust. The installer asks whether the web server should start by itself when you sign in or boot; the Jelibox shortcut starts it otherwise.</p>
         </section>
 
         <section class="section shell" id="features">
@@ -341,7 +341,7 @@
                     <p>Jelibox gets its own Python (via uv) inside its folder; yours is never touched. It asks for your <code>sudo</code> password only if the OpenCV system libraries (libGL, GLib) are missing.</p>
                 </div>
             </div>
-            <p class="install-note">The installer asks what to install: <b>App + web</b> (the desktop app plus the web version, started for you when you sign in or boot) or <b>App only</b>. It asks again at every update, so you can switch.</p>
+            <p class="install-note">The installer asks whether the web server should start by itself when you sign in or boot (<b>Yes</b>) or only when you open Jelibox from its shortcut (<b>No</b>). It asks again at every update, so you can switch.</p>
             <p class="install-note">The installer asks whether this computer has a discrete NVIDIA graphics card and installs the CUDA or the smaller CPU-only PyTorch accordingly.</p>
             <p class="install-note">Prefer to read it first? <a href="https://github.com/Jelibox/Jelibox-client/blob/main/install.ps1" target="_blank" rel="noopener noreferrer">install.ps1</a> and <a href="https://github.com/Jelibox/Jelibox-client/blob/main/install.sh" target="_blank" rel="noopener noreferrer">install.sh</a> are short and open source.</p>
             <details class="manual">
@@ -363,7 +363,7 @@
                             <pre>./jelibox_linux_installation.bash</pre>
                         </li>
                     </ol>
-                    <p>The installer needs <code>sudo</code> only if the OpenCV system libraries are missing. It installs uv if needed, downloads Jelibox's private Python, creates the <code>jelibox/</code> virtual environment, installs dependencies, and creates a desktop launcher.</p>
+                    <p>The installer needs <code>sudo</code> only if the OpenCV system libraries are missing. It installs uv if needed, downloads Jelibox's private Python, creates the <code>jelibox/</code> virtual environment, installs dependencies, and creates a launcher that opens Jelibox in your browser.</p>
                 </div>
                 <div class="install-card">
                     <h3>Windows</h3>

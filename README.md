@@ -2,7 +2,7 @@
 
 **Soft to use. Sharp on every object.**
 
-Jelibox is a private, local annotation tool for object detection and segmentation datasets. Import what you already have, label it with four kinds of AI help, see what it really contains in a built-in dashboard, and export it augmented, all on your own computer with no account and no upload. Use it as a desktop app, or (new in 1.0) as a **web app**: install it on one computer and annotate from any browser on your network.
+Jelibox is a private, local annotation tool for object detection and segmentation datasets. Import what you already have, label it with four kinds of AI help, see what it really contains in a built-in dashboard, and export it augmented, all on your own computer with no account and no upload. It is a **web app**: install it on one computer and annotate from any browser on your network (the earlier desktop window, built with Tkinter, has been removed).
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/Jelibox/Jelibox-client)](https://github.com/Jelibox/Jelibox-client/releases/latest)
@@ -27,7 +27,7 @@ irm https://raw.githubusercontent.com/Jelibox/Jelibox-client/main/install.ps1 | 
 curl -fsSL https://raw.githubusercontent.com/Jelibox/Jelibox-client/main/install.sh | bash
 ```
 
-It downloads the newest release and gives Jelibox its own private Python (via uv), so yours is never touched. It asks whether you want the **app + web version** or the app only. Run the same command later to update; your datasets and models are never touched. Options, what it changes on your system, and the manual install are in [Installation](#installation).
+It downloads the newest release and gives Jelibox its own private Python (via uv), so yours is never touched. It asks whether the web server should start by itself when you sign in (Windows) or when the computer boots (Linux). Run the same command later to update; your datasets and models are never touched. Options, what it changes on your system, and the manual install are in [Installation](#installation).
 
 ## Why Jelibox
 
@@ -35,14 +35,14 @@ It downloads the newest release and gives Jelibox its own private Python (via uv
 - **Four auto-label modes.** Zero-shot prompts (YOLO-World), NVIDIA LocateAnything-3B, a small head you train for your own classes (Custom Model), or SAM 2 learning from your own labels with no training (SAM 2 Dynamic).
 - **Any dataset in, any dataset out.** Import Pascal VOC, YOLO or COCO folders; export YOLO, Pascal VOC or COCO with augmentation, to any drive.
 - **Understand it before you train.** A dashboard of class counts, object sizes and image resolutions, with a warning for objects that will be too small for your model, and a simulation of what resizing to 640 px (or any size) does to them.
-- **Desktop or browser.** The same Jelibox runs as a desktop window and as a web page: put it on a strong PC and annotate from a laptop, with a built-in view of the server's CPU, RAM, GPU and disk.
-- **Light on your computer.** The CPU is enough to start; an NVIDIA GPU makes the heavy modes fast. The window fits a 12-inch laptop screen.
+- **In your browser.** Put Jelibox on a strong PC and annotate from a laptop or a phone-sized screen, with a built-in view of the server's CPU, RAM, GPU and disk.
+- **Light on your computer.** The CPU is enough to start; an NVIDIA GPU makes the heavy modes fast. The page fits a 12-inch laptop screen.
 
 ## Highlights
 
 ### Four ways to auto-label
 
-Pick a mode when Jelibox starts (and change it any time with the **Mode** button), then press **G** to label the current image, or choose **Full dataset** in the Infer window to label every image. [Modes](#modes) lists what each one needs.
+Pick a mode on the front menu (and change it any time with the **Mode** button), then press **G** to label the current image, or choose **Full dataset** in the Infer window to label every image. [Modes](#modes) lists what each one needs.
 
 | Mode | In one line |
 | --- | --- |
@@ -65,7 +65,7 @@ Select a workspace and press **Analyze** for a dashboard of objects per class, s
 
 ### Export augmented, and keep it where you want
 
-**Split tags.** Every picture can carry the tag **train**, **valid** or **test**, so the same picture lands in the same part in every training and every export (like Roboflow). The tags are saved in `YOLOdataset/<workspace>/splits.json`. A picture without a tag gets one the first time a training or an export needs a split (at the shares of that window, by position or mixed) and keeps it; pictures added later get a tag without moving the old ones. You can also tag by hand: the web annotation editor has a **Split tag** box above the classes (Train / Valid / Test; the lit button is the saved tag, click it again to take it off). In the Train window **Refresh** tags the pictures that have none, **Mix** makes that random, and **Reset tags** takes every tag off (then the next tagging starts again). The Train window and Export Dataset use the tags, and the shares only decide for pictures that have none. (The web has the Split tag box and the Train window's tag buttons; the desktop Train window and Export Dataset use the tags without showing them.)
+**Split tags.** Every picture can carry the tag **train**, **valid** or **test**, so the same picture lands in the same part in every training and every export (like Roboflow). The tags are saved in `YOLOdataset/<workspace>/splits.json`. A picture without a tag gets one the first time a training or an export needs a split (at the shares of that window, by position or mixed) and keeps it; pictures added later get a tag without moving the old ones. You can also tag by hand: the web annotation editor has a **Split tag** box above the classes (Train / Valid / Test; the lit button is the saved tag, click it again to take it off). In the Train window **Refresh** tags the pictures that have none, **Mix** makes that random, and **Reset tags** takes every tag off (then the next tagging starts again). The Train window and Export Dataset use the tags, and the shares only decide for pictures that have none. (The editor has the Split tag box and the Train window shows and resets the tags.)
 
 **Export Dataset** writes YOLO, Pascal VOC or COCO with a train / valid / test split, and the folder gets a `jelibox_splits.json` saying which picture went where: **Add Workspace** reads it back (or, for a folder from another tool, the `train/`, `valid/` and `test/` folder names), so a dataset keeps its split when it moves to another Jelibox. **Preprocessing** (Auto-Orient, Resize) and a visual **augmentation** picker work like Roboflow's: every augmentation (flip, 90° rotate, rotation, shear, grayscale, hue, saturation, brightness, exposure, contrast, blur, motion blur, noise, cutout, JPEG) is a tile with a preview from your own pictures, and clicking it opens a settings window with examples. Boxes and polygons move together with the picture, you choose how many outputs each training image becomes, and a seed makes it repeatable. The same picker is in the full YOLO **Train** window, so you can train on an augmented version without exporting (the augmentations Ultralytics already does are greyed out there). **Save to** lets you export to any folder, for example an HDD, so finished datasets stay off your SSD: each export becomes a new `<workspace>-v<N>` folder and nothing is ever overwritten.
 
@@ -80,13 +80,13 @@ http://localhost:8420                 on the server itself
 http://<address of the server>:8420   from a laptop or phone on the same network
 ```
 
-The installer prints the address; the page after sign-in also works on a phone-sized screen. The desktop window stays: both use the same folders, so a dataset annotated in one is there in the other.
+The installer prints the address; the page after sign-in also works on a phone-sized screen. The **Jelibox** shortcut on your Desktop (Windows) or in the Application Menu (Linux) starts the server if it is not running and opens the page.
 
 ![The Jelibox sign-in page](assets/web-login.png)
 
 **Sign in.** The first time, the user is `admin` and the password is `admin`; the page makes you choose a new password straight away. The admin adds other people with the **Users** button. Everybody who signs in sees every workspace (there are no per-workspace roles). Passwords are stored as PBKDF2 hashes in `configs/_users.json`.
 
-**What works.** Everything the desktop does except **Open Folder** and **Move Jelibox**:
+**What works.**
 
 | Area | In the browser |
 | --- | --- |
@@ -108,7 +108,6 @@ The installer prints the address; the page after sign-in also works on a phone-s
 - **Clear cache** (in the Stream window) deletes every video in `temp/stream` (not the one that is playing) and the junk in `temp/`: unfinished downloads there, uploads nobody imported (older than 24 hours), exports nobody downloaded (older than 6 hours) and `server.log.old`. It never touches your datasets, annotations, models, `server.log` or the training lock, and it waits while an upload or a download is running. It lists what it will delete and asks first.
 - Heavy work (import, export, training, auto-annotate) runs on the server and shows progress; closing the tab does not stop it.
 - **Browse** buttons pick files on the *server* (a `.pt` model has to be on the server already; there is no upload of models from your device).
-- Do not annotate the same picture in the desktop window and in the browser at the same time: the browser notices a change made by someone else, the desktop window does not.
 - GPU temperature and use need an NVIDIA GPU (`nvidia-smi`) or, on Linux, an AMD GPU. CPU temperature depends on the computer: Linux reads the kernel's sensors, Windows reads the thermal-zone counter, and a computer that does not report one shows **n/a**.
 
 **Network and security.** The page uses plain HTTP, like most tools on a home or office network, so use it on a network you trust and do not open the port to the internet. Sign-in uses a session cookie that scripts cannot read, wrong passwords are slowed down, and every change must carry a header that other websites cannot send. To make the server reachable from this computer only, set `"web_host": "127.0.0.1"` in `configs/_app.json` (or start it with `--host 127.0.0.1`); `"web_port"` changes the port (8420).
@@ -118,19 +117,19 @@ The installer prints the address; the page after sign-in also works on a phone-s
 - Windows (PowerShell as administrator, once): `New-NetFirewallRule -DisplayName 'Jelibox Web' -Direction Inbound -Protocol TCP -LocalPort 8420 -Profile Private -Action Allow`
 - Ubuntu with ufw: `sudo ufw allow 8420/tcp`; with firewalld: `sudo firewall-cmd --permanent --add-port=8420/tcp && sudo firewall-cmd --reload`
 
-**Starting and stopping.** Choosing *App + web* in the installer sets this up, without administrator rights:
+**Starting and stopping.** Answering *Yes* to the installer's question (start the web server when you sign in / when the computer boots) sets this up, without administrator rights:
 
 - **Windows:** a shortcut named **Jelibox Web** in your Startup folder (Settings > Apps > Startup lists it) starts the server hidden every time you **sign in** to Windows. It does not start at boot: after a restart somebody has to sign in once, or turn on automatic sign-in. Its output is in `temp\server.log`.
 - **Linux:** a systemd *user* service, `jelibox-web.service`. To start at boot without anyone signing in, Jelibox turns on `loginctl enable-linger` for your user: first without `sudo`, and only if your system refuses it asks for one `sudo` (say no and the server simply runs while you are signed in). Its output: `journalctl --user -u jelibox-web`.
 - By hand, from the Jelibox folder: `venv\Scripts\python utils\server.py` (Windows) or `jelibox/bin/python -u utils/server.py` (Linux).
 - The service scripts also work on their own: `powershell -ExecutionPolicy Bypass -File tools\web_service.ps1 -Action status` (or `install`, `remove`, `start`, `stop`) on Windows, `bash tools/web_service.sh status` (same words) on Linux.
 
-Choosing *App only* (the installer asks again at every install and update) installs nothing for the web and removes the server of an earlier install in that folder.
+Answering *No* (the installer asks again at every install and update) adds no startup entry and removes the one of an earlier install in that folder; the web packages are installed either way and the Jelibox shortcut starts the server when you open it.
 
 ## All features
 
 - Local annotation workflow with no required cloud account
-- A VS Code-style workspace picker for switching between datasets
+- A workspace list for switching between datasets
 - Bounding box annotation for object detection and polygon annotation for segmentation, with undo / redo (`Ctrl+Z` / `Ctrl+Y`)
 - Four auto-label modes chosen on a front menu: **YOLO-World**, **LocateAnything**, **Custom Model** and **SAM 2 Dynamic** - see [Modes](#modes)
 - AI-assisted annotation with the **Infer** button (or `G`): on the current image, or on **every image of the dataset at once**
@@ -143,12 +142,12 @@ Choosing *App only* (the installer asks again at every install and update) insta
 - Repeat annotations from the previous image
 - ZeroFill masking for removing sensitive image regions locally
 - Light and dark themes
-- Live video inference: a Streamlit page on the desktop, a built-in **Stream** window in the web version (uploaded video or YouTube link)
+- Live video inference: the built-in **Stream** window (uploaded video or YouTube link)
 - **Web version**: the same workflow in a browser, from any device on your network, with sign-in, users, downloads and a server resource monitor - see [Web version](#web-version)
 
 ## Modes
 
-When Jelibox starts it asks how it should annotate. The choice is remembered, shown in the **Mode** button of the workspace picker and in the annotation window's header, and changed any time with that button. In every mode, **Label Assistant** opens that mode's settings, **Infer** opens the *Infer window*, where you choose **Single image** (the default) or **Full dataset**, and `G` runs the label assistant with that choice. New annotations are always *merged* into what is already on an image: an existing annotation wins over an overlapping prediction, and running it twice never stacks duplicates. The full-dataset run has a Stop button, can skip images that are already labelled (default) and writes the Pascal VOC XML and the YOLO label of every image it annotates.
+When Jelibox starts it asks how it should annotate. The choice is remembered, shown in the **Mode** button of the workspace list and in the editor's header, and changed any time with that button. In every mode, **Label Assistant** opens that mode's settings, **Infer** opens the *Infer window*, where you choose **Single image** (the default) or **Full dataset**, and `G` runs the label assistant with that choice. New annotations are always *merged* into what is already on an image: an existing annotation wins over an overlapping prediction, and running it twice never stacks duplicates. The full-dataset run has a Stop button, can skip images that are already labelled (default) and writes the Pascal VOC XML and the YOLO label of every image it annotates.
 
 | Mode | What it does | What it needs |
 | --- | --- | --- |
@@ -169,7 +168,7 @@ When Jelibox starts it asks how it should annotate. The choice is remembered, sh
 
 **Pause, resume and carrying a run to another session (web).** A session that is limited in time, such as a 12 hour Kaggle notebook, does not have to end a long training. Every full training writes `run_state.json` and `resume_point.pt` into `models/<workspace>/yolo_run/` and records *how* it ended: paused, cut off or failed runs can go on, runs you ended on purpose (**Finish early**, **Stop now**) or that ran all their epochs cannot. **Pause (continue later)** finishes the epoch in progress, saves and stops; **Pause after (hours)** in the setup does that by itself after the last epoch that fits the time you give (for example 11.5). Next time the Train window shows a **Resume** card, ticked by default: it goes on from the saved epoch with the same optimizer, learning-rate schedule and settings, and the same validation and test pictures (their file names are saved; every other picture trains). It needs the same dataset: Jelibox saves the number of labelled pictures and annotations, and when it is different Resume is refused (start a new training instead; **Continue from the model trained here before** is the way to train on from a model with a changed dataset).
 
-To go on in a new session, **Download checkpoint** (or **Keep a copy on this computer** in Chrome or Edge, which rewrites one file after every epoch so a session that ends suddenly loses at most one epoch) gives a `.zip`, a *model folder* with a marker file inside. In the new session upload the dataset and that `.zip` together with **Add Workspace**: Jelibox sees the marker, puts the files in `models/<workspace>` instead of reading them as pictures, and Resume appears. The checkpoint is about two to three times the size of the model. Resuming is a feature of the web version; the desktop only keeps the same state file and installs a model folder.
+To go on in a new session, **Download checkpoint** (or **Keep a copy on this computer** in Chrome or Edge, which rewrites one file after every epoch so a session that ends suddenly loses at most one epoch) gives a `.zip`, a *model folder* with a marker file inside. In the new session upload the dataset and that `.zip` together with **Add Workspace**: Jelibox sees the marker, puts the files in `models/<workspace>` instead of reading them as pictures, and Resume appears. The checkpoint is about two to three times the size of the model. 
 
 **SAM 2 Dynamic details.** Draw the boxes (or polygons) on one or two images and move to the next image (`A` / `D`); every image you leave becomes a *reference*. Press **Infer** (or `G`) on a new image and SAM 2 finds the same classes there, as boxes or polygons depending on the **Mode** button. Each image is remembered **once**: it is one record keyed by the image, replaced whole whenever you leave it again, so going back and forth never counts an annotation twice. The newest references are used (6 by default, up to 20), annotations that the assistant made and you have not touched are not learned from, and a deleted image is forgotten. **Label Assistant** picks the model (`sam2.1_t` tiny ... `sam2.1_l` large, downloaded once into `models/_sam2/`), the image size, the number of references and the minimum score, and **Learn from my labeled images** loads the newest images you already labeled as references. References live in memory for the session. What SAM 2 is told follows the **Mode** button: in **polygon** mode it learns from your polygons and answers with polygons; in **box** mode it learns from your boxes (a polygon counts through its bounding box) and answers with boxes. A box is first turned into the object's silhouette by SAM 2 itself, so a box that also takes in a bit of background (a trouser hem around a boot) does not teach that background. For each class it is shown *every* object of that class in the reference image at once, because SAM 2 remembers whatever you did not mark as "not the object" - mark all the workers, not just one. SAM 2 keeps one object slot per class, so several objects of one class come back as pieces of one mask, and each separate piece becomes its own annotation. The **Train** button has nothing to train in this mode.
 
@@ -180,7 +179,7 @@ To go on in a new session, **Download checkpoint** (or **Keep a copy on this com
 ### Linux
 
 - Debian/Ubuntu/Mint, Fedora/RHEL/CentOS, or Arch/Manjaro
-- Nothing to install first: Jelibox installs [uv](https://docs.astral.sh/uv/) if it is missing and uses it to download its own private Python 3.12 (with Tkinter) into its folder. Your own Python is never touched and nothing is put on your `PATH` for it
+- Nothing to install first: Jelibox installs [uv](https://docs.astral.sh/uv/) if it is missing and uses it to download its own private Python 3.12 into its folder. Your own Python is never touched and nothing is put on your `PATH` for it
 - `curl` or `wget` (to download uv) and internet access during installation
 - System graphics libraries for OpenCV (`libgl1` + `libglib2.0-0` / `mesa-libGL` + `glib2` / `mesa` + `glib2`) - already present on normal desktops. **Only if they are missing, the installer asks for your `sudo` password to install them** (nothing else needs `sudo`)
 - An NVIDIA driver and `nvidia-smi` for the CUDA PyTorch path
@@ -216,17 +215,15 @@ What happens:
 
 - The installer first asks where to install. Press **Enter** for the default - a `Jelibox` folder in your user folder, next to Downloads/Documents/Pictures (`%USERPROFILE%\Jelibox` on Windows, `~/jelibox` on Linux) - press **B** to pick a folder in a window (Linux needs `zenity` or `kdialog` for that), or type a path. A `Jelibox` folder is created inside the folder you choose. An existing install in the old default location (`%LOCALAPPDATA%\Jelibox` / `~/.local/share/jelibox`) is found and updated in place without asking.
 - The normal installer then runs, in this order: it makes sure **uv** is installed (if not, it runs uv's official installer: `irm https://astral.sh/uv/install.ps1 | iex` on Windows, `curl -LsSf https://astral.sh/uv/install.sh | sh` on Linux), lets uv download Jelibox's **own private Python 3.12** into the install folder (`.python/`), creates the virtual environment (`venv/` on Windows, `jelibox/` on Linux) from it, installs the dependencies and adds shortcuts.
-- **Web question:** the installer also asks what to install: **1 App + web** (the desktop app plus the [web version](#web-version), started for you every time you sign in on Windows or boot on Linux) or **2 App only**. Press **Enter** to repeat your last answer (the first time: app + web). The question is asked again at every install and update, so you can switch: *App only* stops and removes the web server, *App + web* installs the web packages (`requirements-web.txt`) and starts it. `JELIBOX_WEB=yes` or `JELIBOX_WEB=no` skips the question.
+- **Web server question:** the installer asks whether the [web server](#web-version) should start by itself every time you sign in on Windows or boot on Linux: **1 Yes** or **2 No**. Press **Enter** to repeat your last answer (the first time: yes). The question is asked again at every install and update, so you can switch: *No* stops and removes the startup entry, *Yes* adds it and starts the server. The web packages (`requirements-web.txt`) are installed either way. `JELIBOX_WEB=yes` or `JELIBOX_WEB=no` skips the question.
 - **GPU question:** before downloading anything the installer asks whether this computer has a **discrete NVIDIA graphics card**. It suggests the answer it detected; press **Enter** to accept, or answer `Y` / `N`. *Yes* installs the CUDA build of PyTorch (about 2.5 GB, needs the NVIDIA driver); *No* installs the much smaller CPU-only build (no CUDA packages). AMD and Intel graphics cannot use CUDA, so answer *No* for them. To skip the question set `JELIBOX_GPU=nvidia` or `JELIBOX_GPU=cpu` first. Windows on ARM and Linux ARM are not asked (no CUDA build). To change your mind later, run the installer again (`JELIBOX_FORCE=1` if it says you are up to date) and answer differently.
-- **What touches your system:** with *App + web*, also one small startup entry for the web server: on Windows a shortcut in your Startup folder, on Linux a systemd user unit in `~/.config/systemd/user/` (plus `loginctl enable-linger`, see [Web version](#web-version)). Nothing else, and no firewall change. Besides that, only uv, installed for your user (`~/.local/bin` or `%USERPROFILE%\.local\bin`; uv's installer adds that folder to your `PATH`, and only that folder - it is not Python). Jelibox's Python is never installed system-wide, never added to `PATH`, never registered with Windows (`py -3.12` does not see it) and is only used by Jelibox, which runs it by its full path. The Python you already use is left alone.
-- **Administrator rights:** Windows needs none, except to install the Visual C++ runtime when it is missing (just that installer asks for permission). Linux needs no `sudo`, except to install the OpenCV system libraries (`libGL`, GLib) when they are missing, and, with *App + web*, one `sudo loginctl enable-linger` if your system does not let you turn it on yourself (the web server then also starts at boot; say no and it runs while you are signed in).
+- **What touches your system:** with *Yes* to the web server question, also one small startup entry for the web server: on Windows a shortcut in your Startup folder, on Linux a systemd user unit in `~/.config/systemd/user/` (plus `loginctl enable-linger`, see [Web version](#web-version)). Nothing else, and no firewall change. Besides that, only uv, installed for your user (`~/.local/bin` or `%USERPROFILE%\.local\bin`; uv's installer adds that folder to your `PATH`, and only that folder - it is not Python). Jelibox's Python is never installed system-wide, never added to `PATH`, never registered with Windows (`py -3.12` does not see it) and is only used by Jelibox, which runs it by its full path. The Python you already use is left alone.
+- **Administrator rights:** Windows needs none, except to install the Visual C++ runtime when it is missing (just that installer asks for permission). Linux needs no `sudo`, except to install the OpenCV system libraries (`libGL`, GLib) when they are missing, and, with *Yes* to the web server question, one `sudo loginctl enable-linger` if your system does not let you turn it on yourself (the web server then also starts at boot; say no and it runs while you are signed in).
 - **No uv access?** If the installer cannot download uv, install it yourself from <https://docs.astral.sh/uv/> (or set `JELIBOX_UV` to an existing `uv` executable) and run the installer again.
 - **Updating:** run the same command again. It reports what it found (`Found Jelibox v0.1.0 ... updating to v0.2.0`), stops the web server first if one is running, updates in place (the server is started again with the new version, and also when the update stops half way, so an update never leaves it switched off), and never touches your datasets, models or configs. If you are already on the newest version it says so and stops (`JELIBOX_FORCE=1` reinstalls anyway). A folder that is a `git` checkout is left alone - use `git pull` there.
-- **Find the install folder:** click **Open Folder** in the workspace picker toolbar (next to Add Workspace).
-- **Move it somewhere else:** click **Move Jelibox** in the desktop workspace picker (not in the web page) and choose a folder. If the web server is installed, run the installer once more afterwards (answer *App + web*) so it points at the new folder. Jelibox creates `<folder>/Jelibox`, builds a fresh virtual environment there (same package versions, needs internet), moves your datasets, models and configs over, and deletes the old venv and folder. If anything fails before the files are moved, the old install is left untouched.
-- **A specific version:** set `JELIBOX_VERSION` first, for example `$env:JELIBOX_VERSION="v0.1.0"` (PowerShell) or `JELIBOX_VERSION=v0.1.0 curl ... | bash`. Use `main` for the latest development version (changes not in a release yet). Other options: `JELIBOX_GPU` (`nvidia` or `cpu`, skips the GPU question), `JELIBOX_WEB` (`yes` or `no`, skips the app + web question), `JELIBOX_HOME` (install location), `JELIBOX_NO_INSTALL=1` (download and unpack only) and `JELIBOX_FORCE=1` (reinstall even if current). If `uv` is already on your machine it is reused.
+- **A specific version:** set `JELIBOX_VERSION` first, for example `$env:JELIBOX_VERSION="v0.1.0"` (PowerShell) or `JELIBOX_VERSION=v0.1.0 curl ... | bash`. Use `main` for the latest development version (changes not in a release yet). Other options: `JELIBOX_GPU` (`nvidia` or `cpu`, skips the GPU question), `JELIBOX_WEB` (`yes` or `no`, skips the web server question), `JELIBOX_HOME` (install location), `JELIBOX_NO_INSTALL=1` (download and unpack only) and `JELIBOX_FORCE=1` (reinstall even if current). If `uv` is already on your machine it is reused.
 - **Want to read it before running it?** That is a good habit. The scripts are short: [`install.ps1`](install.ps1) and [`install.sh`](install.sh).
-- **Uninstall:** if you installed the web version, first run the installer again and choose *App only* (or run `tools\web_service.ps1 -Action remove` / `bash tools/web_service.sh remove`) so the startup entry goes too. Then delete the install folder above, plus the Jelibox shortcuts (Desktop / application menu). The private Python lives inside that folder. The only thing left is uv, which you can keep for your own projects or remove as described at <https://docs.astral.sh/uv/>.
+- **Uninstall:** if you installed the web version, first run the installer again and answer *No* to the web server question (or run `tools\web_service.ps1 -Action remove` / `bash tools/web_service.sh remove`) so the startup entry goes too. Then delete the install folder above, plus the Jelibox shortcuts (Desktop / application menu). The private Python lives inside that folder. The only thing left is uv, which you can keep for your own projects or remove as described at <https://docs.astral.sh/uv/>.
 
 ### Manual install (with git)
 
@@ -251,41 +248,21 @@ chmod +x jelibox_linux_installation.bash
 ./jelibox_linux_installation.bash
 ```
 
-The installer needs no `sudo` unless the OpenCV system libraries are missing (it then asks for your password at that step). It installs uv if needed, downloads Jelibox's private Python into `.python/`, creates the `jelibox/` virtual environment, installs dependencies, and creates a desktop launcher.
+The installer needs no `sudo` unless the OpenCV system libraries are missing (it then asks for your password at that step). It installs uv if needed, downloads Jelibox's private Python into `.python/`, creates the `jelibox/` virtual environment, installs dependencies, and creates a launcher (Application Menu and Desktop) that opens Jelibox in your browser.
 
 #### Windows
 
 1. Double-click [`jelibox_windows_installation.bat`](jelibox_windows_installation.bat). Do not run it as administrator: it asks Windows for permission itself, only to install the Visual C++ runtime, and only when it is missing.
 2. Follow the installer prompts.
-3. Open the generated `Jelibox.lnk` shortcut. The installer asks whether to add the web version too (answer *Yes* to start the web server at sign-in).
+3. Open the generated `Jelibox.lnk` shortcut: it starts the web server if needed and opens Jelibox in your browser. The installer asks whether the web server should also start by itself at sign-in.
 
 The Windows installer detects an NVIDIA GPU through `nvidia-smi` (with Windows device information as a fallback) only to suggest an answer; it then asks you whether this computer has a discrete NVIDIA GPU and installs the matching PyTorch build. GPU detection does not guarantee that the installed PyTorch package has CUDA enabled. The Linux installer asks the same question.
 
 ## Running Jelibox Manually
 
-### Linux
-
-```bash
-jelibox/bin/python -u utils/Annotator.py
-```
-
-### Windows
-
-```bat
-venv\Scripts\python utils\Annotator.py
-```
-
-The web server, from the same folder: `venv\Scripts\python utils\server.py` (Windows) or `jelibox/bin/python -u utils/server.py` (Linux); then open <http://localhost:8420>. Options: `--port 9000`, `--host 127.0.0.1` (this computer only).
+The web server, from the Jelibox folder: `venv\Scripts\python utils\server.py` (Windows) or `jelibox/bin/python -u utils/server.py` (Linux); then open <http://localhost:8420>. Options: `--port 9000`, `--host 127.0.0.1` (this computer only).
 
 Use the environment's `python` by its path as shown (the shortcuts do the same) instead of activating it, so your own Python stays the one on `PATH`. The `python` commands in the troubleshooting section below mean this interpreter.
-
-Running `Annotator.py` with no arguments opens the **workspace picker** - a VS
-Code-style "no folder opened" screen that lists every workspace found in
-`datasetsInput/`. Folders are grouped by name, so `weapon-1` and `weapon-2`
-both appear under one `weapon` workspace; picking an instance launches the
-annotation window for it. Inside the annotation window, the **◀** button next
-to the Jelibox logo closes that workspace and returns to the picker so you can
-switch datasets without restarting the app.
 
 ## Keyboard Shortcuts
 
@@ -321,8 +298,6 @@ models/_huggingface/                 LocateAnything-3B download (shared by all w
 models/_detectors/                   Detector weights fetched for the Custom Model mode
 configs/<workspace>.json             Workspace classes and Label Assistant settings for every mode
 configs/_users.json                  Web version: accounts (password hashes)
-export dataset/<workspace>/          Exported datasets (desktop; the web downloads instead)
-export model/<workspace>/            Exported model files (desktop; the web downloads instead)
 temp/downloads/                      Web version: exports waiting to be downloaded (removed after a few hours)
 temp/stream/                         Videos uploaded or downloaded for Stream (Clear cache empties it)
 ```
@@ -364,7 +339,7 @@ Jelibox supports:
 
 Use the **Export Dataset** action in the application to export YOLO, Pascal VOC, or COCO data with train, validation, and test splits.
 
-**Save to** (desktop window; the web version always downloads the export to your device as a `.zip` instead): by default the dataset goes into `export dataset/<workspace>/` inside Jelibox (the previous export of that workspace is replaced). Press **Browse...** to save anywhere else instead - an HDD or an external drive, for example, to keep finished datasets (images and annotations together) off the SSD. Jelibox then makes a new folder `<workspace>-v<N>` inside the folder you chose: N is one more than the highest `<workspace>-v<number>` already there (`ppe-v1`, then `ppe-v2`, ... and if `ppe-v4` exists the next one is `ppe-v5`), so an archive is never overwritten and nothing in your folder is deleted. The folder is remembered for next time; **Default** switches back. If the remembered folder is not there any more (an unplugged external drive, say) the default folder is used instead and the window says so; the choice is kept and used again once the drive is back. Before exporting, Jelibox checks that the folder can be written to and that the images alone fit in its free space.
+The web version always downloads the export to your device as a `.zip`; nothing is saved on the server.
 
 COCO exports use this structure:
 

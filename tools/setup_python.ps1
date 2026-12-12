@@ -34,11 +34,11 @@ $venvPy  = Join-Path $venvDir 'Scripts\python.exe'
 
 function Say([string]$text) { Write-Host "[*] $text" }
 
-# "3.12" when the interpreter runs and has a working Tkinter, otherwise $null.
+# "3.12" when the interpreter runs and runs, otherwise $null.
 function Get-PythonVersion([string]$exe) {
     if (-not (Test-Path -LiteralPath $exe)) { return $null }
     try {
-        $out = & $exe -c "import sys, tkinter; tkinter.Tcl(); print('%d.%d' % sys.version_info[:2])" 2>$null
+        $out = & $exe -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
         if ($LASTEXITCODE -eq 0 -and $out) { return ([string]($out | Select-Object -First 1)).Trim() }
     } catch { }
     return $null
@@ -101,7 +101,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'uv could not create the virtual environment.' }
 
     $made = Get-PythonVersion $venvPy
-    if (-not $made) { throw 'The new environment does not run, or its Tkinter is missing.' }
+    if (-not $made) { throw 'The new environment does not run.' }
     Say "Python $made is ready."
     exit 0
 }

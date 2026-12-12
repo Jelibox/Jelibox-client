@@ -32,10 +32,10 @@ main() {
     say() { printf '[*] %s\n' "$*"; }
     oops() { printf '[!] %s\n' "$*" >&2; exit 1; }
 
-    # Prints "3.12" when the interpreter runs and has a working Tkinter; prints nothing otherwise.
+    # Prints "3.12" when the interpreter runs and runs; prints nothing otherwise.
     python_version() {
         [ -x "$1" ] || return 0
-        "$1" -c 'import sys, tkinter; tkinter.Tcl(); print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true
+        "$1" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true
     }
 
     # Path of an installed uv, or nothing. Looks on PATH first, then where the official installer puts it
@@ -101,7 +101,7 @@ main() {
         || oops "uv could not create the virtual environment."
 
     found="$(python_version "$venv_py")"
-    [ -n "$found" ] || oops "The new environment does not run, or its Tkinter is missing."
+    [ -n "$found" ] || oops "The new environment does not run."
     say "Python $found is ready."
 }
 

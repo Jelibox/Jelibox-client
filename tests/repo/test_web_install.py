@@ -1,4 +1,4 @@
-"""The web version in the installers: the "App + web / App only" question, the web packages, and the services
+"""The web server in the installers: the "start it at sign in / boot?" question, the web packages, and the services
 (tools/web_service.sh = systemd user unit, tools/web_service.ps1 = Windows Startup shortcut).
 
 Nothing here installs a package or touches the real Startup folder / systemd: the shell service is run against a
@@ -30,14 +30,14 @@ class WiringTests(unittest.TestCase):
         web = [line.split("#")[0].strip().lower() for line in read("requirements-web.txt").splitlines()]
         for pkg in ("starlette", "uvicorn", "python-multipart"):
             self.assertIn(pkg, web)
-            self.assertNotIn(pkg, app, "the app only install must not get the web server")
+            self.assertNotIn(pkg, app, "the web packages live in requirements-web.txt only")
 
     def test_every_installer_knows_the_question_and_the_one_line_ones_ask_before_downloading(self):
         for name in ("install.ps1", "install.sh", "jelibox_windows_installation.bat", "jelibox_linux_installation.bash"):
             self.assertIn("JELIBOX_WEB", read(name), name)
         ps, sh = read("install.ps1"), read("install.sh")
-        self.assertLess(ps.index("What do you want to install?"), ps.index("Invoke-WebRequest -UseBasicParsing -Uri $url"))
-        self.assertLess(sh.index("What do you want to install?"), sh.index('download "$url" "$archive"'))
+        self.assertLess(ps.index("Start the web server when you sign in to Windows?"), ps.index("Invoke-WebRequest -UseBasicParsing -Uri $url"))
+        self.assertLess(sh.index("Start the web server when this computer boots?"), sh.index('download "$url" "$archive"'))
         self.assertIn("$env:JELIBOX_WEB = $web", ps)
         self.assertIn('export JELIBOX_WEB="$web"', sh)
         # the answer is asked again on every install and update, and the previous answer is the default
@@ -73,7 +73,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn("if defined JELIBOX_WEB goto WEB_PRESET", bat)
         self.assertIn('"%VENV_PY%" -m pip install -r "%~dp0requirements-web.txt"', bat)
         self.assertLess(bat.index("requirements-web.txt"), bat.index("-Action install"))
-        self.assertIn("-Action remove", bat)                      # "app only" removes an earlier server
+        self.assertIn("-Action remove", bat)                      # "no" removes an earlier server
         self.assertIn(".jelibox-web", bat)
         self.assertEqual(bat.count("-Verb RunAs"), 1, "the Visual C++ runtime stays the only elevation")
 
@@ -102,8 +102,6 @@ class WiringTests(unittest.TestCase):
     def test_docs_describe_the_web_version_and_the_question_truthfully(self):
         readme, site = read("README.md"), read("index.html")
         for text in (readme, site):
-            self.assertIn("App + web", text)
-            self.assertIn("App only", text)
             self.assertIn("8420", text)
         self.assertIn("JELIBOX_WEB", readme)
         self.assertIn("## Web version", readme)
@@ -420,14 +418,14 @@ class AnswerReachesTheInstallerScript(unittest.TestCase):
             ["powershell", "-NoProfile", "-Command", f"Get-Content -Raw -LiteralPath '{script}' | Invoke-Expression"],
             env=self.env(archive, home, **extra), capture_output=True, text=True, encoding="utf-8", errors="replace",
             stdin=subprocess.DEVNULL)
-        r = run()                                                  # fresh install, nobody to ask: app + web
-        self.assertIn("Installing: app + web version", r.stdout, r.stdout + r.stderr)
+        r = run()                                                  # fresh install, nobody to ask: yes
+        self.assertIn("Installing: the web server starts at boot", r.stdout, r.stdout + r.stderr)
         self.assertEqual(self.seen(home), "yes")
         os.remove(os.path.join(home, "web_seen.txt"))
-        with open(os.path.join(home, ".jelibox-web"), "w") as f:   # the last install was app only
+        with open(os.path.join(home, ".jelibox-web"), "w") as f:   # the last answer was no
             f.write("no\n")
         r = run()
-        self.assertIn("Installing: app only", r.stdout, r.stdout + r.stderr)
+        self.assertIn("Installing: the web server starts when you open Jelibox", r.stdout, r.stdout + r.stderr)
         self.assertEqual(self.seen(home), "no")
         os.remove(os.path.join(home, "web_seen.txt"))
         r = run(JELIBOX_WEB="yes")
@@ -440,7 +438,7 @@ class AnswerReachesTheInstallerScript(unittest.TestCase):
         r = subprocess.run([find_bash(), "-c", 'cat "$1" | bash', "_", os.path.join(REPO, "install.sh")],
                            env=self.env(archive, home, JELIBOX_WEB="no"), capture_output=True, text=True,
                            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
-        self.assertIn("Installing: app only", r.stdout, r.stdout + r.stderr)
+        self.assertIn("Installing: the web server starts when you open Jelibox", r.stdout, r.stdout + r.stderr)
         self.assertEqual(self.seen(home), "no")
 
 

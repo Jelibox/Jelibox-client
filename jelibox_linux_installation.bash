@@ -21,11 +21,13 @@ VENV_PY="$VENV_DIR/bin/python"
 WEB_STATUS="ok"
 
 # ──────────────────────────────────────────
-# APP + WEB, OR THE APP ONLY?
-# install.sh asks this itself and passes the answer in JELIBOX_WEB (yes or no); started on its own, this asks it.
-# yes = the desktop app AND the web version: a server you open in a browser, started by a systemd user service when
-# the computer boots (no sudo for the service). no = just the desktop app; a web server of an earlier install in
-# this folder is stopped and removed.
+# START THE WEB SERVER AT BOOT?
+# Jelibox is a web server you open in a browser (also from another computer on your network). install.sh asks this
+# itself and passes the answer in JELIBOX_WEB (yes or no); started on its own, this asks it.
+# yes = a systemd user service starts the server when the computer boots (no sudo for the service).
+# no  = no service (one of an earlier install in this folder is stopped and removed); the Jelibox entry in the
+#       Application Menu starts the server when you open it, or run:  python utils/server.py
+# The web packages are installed either way.
 # ──────────────────────────────────────────
 WEB_CHOICE="${JELIBOX_WEB:-}"
 WEB_CHOICE="$(printf '%s' "$WEB_CHOICE" | tr '[:upper:]' '[:lower:]')"
@@ -37,19 +39,18 @@ if [ -z "$WEB_CHOICE" ]; then
     WEB_REPLY=""
     if [ -t 0 ]; then
         echo ""
-        echo "    Yes = the desktop app AND the web version (a server you open in a browser, also from another computer"
-        echo "          on your network; it starts by itself when this computer boots)."
-        echo "    No  = just the desktop app."
-        read -r -p "Also install the web version? [Y/N, Enter = Y]: " WEB_REPLY || WEB_REPLY=""
+        echo "    Yes = the web server starts by itself when this computer boots (a systemd user service)."
+        echo "    No  = it starts only when you open Jelibox from the Application Menu."
+        read -r -p "Start the web server when this computer boots? [Y/N, Enter = Y]: " WEB_REPLY || WEB_REPLY=""
     else
-        echo "[*] No keyboard available - installing the web version too."
+        echo "[*] No keyboard available - the web server will start at boot."
     fi
     case "$WEB_REPLY" in
         [Nn]|[Nn][Oo]) WEB_CHOICE="no" ;;
         *)             WEB_CHOICE="yes" ;;
     esac
 fi
-echo "[OK] Installing: $([ "$WEB_CHOICE" = "yes" ] && echo 'app + web version' || echo 'app only')"
+echo "[OK] Installing Jelibox: $([ "$WEB_CHOICE" = "yes" ] && echo 'the web server starts at boot' || echo 'the web server starts when you open Jelibox')"
 # An update must not run under the old server: stop it before any package is replaced. A server that was running
 # (install.sh may have stopped it already and says so in JELIBOX_WEB_WAS_RUNNING) is started again at the end, and
 # also when this script stops half way (bring_web_back), so an update never leaves the web version switched off.
@@ -83,10 +84,6 @@ fi
 
 # The environment is never "activated": every command below calls its python directly, so nothing here
 # can change which Python the rest of your system finds on PATH.
-"$VENV_PY" -c 'import tkinter' || {
-    echo "[ERROR] Tkinter is unavailable in Jelibox's Python."
-    exit 1
-}
 
 # ──────────────────────────────────────────
 # INSTALL PYTHON PACKAGES
@@ -163,12 +160,13 @@ fi
 echo "[*] Installing application dependencies..."
 "$VENV_PY" -m pip install -r "$APP_PATH/requirements.txt"
 
-# The web version's packages (the web server and its uploads). Only when the web version was chosen.
-if [ "$WEB_CHOICE" = "yes" ]; then
-    echo "[*] Installing the web version's packages..."
-    "$VENV_PY" -m pip install -r "$APP_PATH/requirements-web.txt" || WEB_STATUS="failed"
-    [ "$WEB_STATUS" = "ok" ] && echo "[OK] Web packages installed." || echo "[WARNING] The web packages could not be installed. The web version will not be started."
-fi
+# The web server and its uploads (Jelibox is the web version, so this is not optional).
+echo "[*] Installing the web server's packages..."
+"$VENV_PY" -m pip install -r "$APP_PATH/requirements-web.txt" || {
+    echo "[ERROR] The web server's packages could not be installed. Check your internet connection and try again."
+    exit 1
+}
+echo "[OK] Web packages installed."
 
 # CLIP powers the YOLO-World Label Assistant. Installed from a zip archive so
 # git is not required. Non-fatal: without it only YOLO-World is unavailable.
@@ -223,7 +221,7 @@ DESKTOP_FILE="$APP_PATH/Jelibox.desktop"
 cat <<EOF > "$LAUNCHER_PATH"
 #!/bin/bash
 cd "$APP_PATH"
-exec "$VENV_DIR/bin/python" -u "$APP_PATH/utils/Annotator.py"
+exec "$VENV_DIR/bin/python" "$APP_PATH/utils/open_web.py"
 EOF
 
 chmod +x "$LAUNCHER_PATH"
@@ -231,12 +229,12 @@ chmod +x "$LAUNCHER_PATH"
 cat <<EOF > "$DESKTOP_FILE"
 [Desktop Entry]
 Name=Jelibox
-Comment=Annotate dataset with Jelibox
+Comment=Annotate datasets with Jelibox (opens in your browser)
 Exec=$LAUNCHER_PATH
 Icon=$APP_PATH/assets/jelibox.png
 Type=Application
 Path=$APP_PATH
-Terminal=true
+Terminal=false
 Categories=Development;
 EOF
 
@@ -288,8 +286,8 @@ echo ""
 echo "=========================================="
 echo "      INSTALLATION COMPLETED!"
 echo "=========================================="
-echo "You can now run Jelibox from your Application Menu"
-echo "or via the Desktop shortcut!"
+echo "Open Jelibox from your Application Menu or the Desktop shortcut (it opens in your browser),"
+echo "or go to http://localhost:8420  (sign in as admin / admin; you are asked for a new password)."
 if [ "$WEB_STATUS" = "notstarted" ]; then
     echo "[WARNING] The web server did not start. Look at:  journalctl --user -u jelibox-web"
     echo "          Try again with:  bash tools/web_service.sh install"

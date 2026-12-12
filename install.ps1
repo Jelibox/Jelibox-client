@@ -8,9 +8,9 @@
 #   3. not installed yet   -> installs the newest version fresh
 #      installed, older    -> updates it (your datasets, models and configs are never touched)
 #      installed, current  -> says so and stops
-#   4. asks what to install: the app + the web version (a server you open in a browser, also from other devices, started
-#      for you every time you sign in to Windows - a shortcut in your Startup folder, no administrator rights), or the
-#      app only. The answer is asked again on every install and update, so it can be changed.
+#   4. asks whether the web server (what you open in a browser, also from other devices) should start every time you sign
+#      in to Windows - a shortcut in your Startup folder, no administrator rights. No = it starts when you open Jelibox
+#      from its Desktop shortcut. The answer is asked again on every install and update, so it can be changed.
 #   5. starts jelibox_windows_installation.bat, which installs uv if it is missing (official installer, user level),
 #      gives Jelibox its own private Python 3.12 (downloaded by uv into the Jelibox folder - your own Python is not
 #      touched, nothing is put on PATH), creates the virtual environment, installs the dependencies and creates the
@@ -24,8 +24,8 @@
 #   JELIBOX_NO_INSTALL  1 = only download and unpack, do not run the installer
 #   JELIBOX_FORCE       1 = reinstall even when this version is already installed
 #   JELIBOX_GPU         nvidia | cpu = which PyTorch to install without being asked (default: you are asked)
-#   JELIBOX_WEB         yes | no = app + web version, or the app only, without being asked (default: you are asked;
-#                       Enter = what this folder had before, otherwise app + web)
+#   JELIBOX_WEB         yes | no = start the web server at sign in, or not, without being asked (default: you are asked;
+#                       Enter = what this folder had before, otherwise yes)
 #   JELIBOX_ARCHIVE     path to a local .zip instead of downloading (offline installs, tests)
 
 function Install-Jelibox {
@@ -188,7 +188,7 @@ function Install-Jelibox {
             Say ("PyTorch build: " + $(if ($gpu -eq 'nvidia') { 'NVIDIA GPU (CUDA)' } else { 'CPU only' }))
         }
 
-        # App + web, or the app only? Asked on every install and update. Enter = what this folder had before, else both.
+        # Start the web server at sign in? Asked on every install and update. Enter = what this folder had before, else yes.
         # JELIBOX_WEB=yes|no skips the question; the installer script asks by itself if it is started without it.
         if ($env:JELIBOX_NO_INSTALL -ne '1') {
             $web = "$env:JELIBOX_WEB".Trim().ToLower()
@@ -200,11 +200,11 @@ function Install-Jelibox {
                 $answer = ''
                 try {
                     Write-Host ''
-                    Write-Host '[Jelibox] What do you want to install?' -ForegroundColor Cyan
-                    Write-Host '          1  App + web   the desktop app, plus the web version: a server you open in a browser (also from'
-                    Write-Host '                         another computer on your network). It starts by itself every time you sign in to'
-                    Write-Host '                         Windows (a shortcut in your Startup folder, no administrator rights).'
-                    Write-Host '          2  App only    just the desktop app. An earlier web server of this folder is stopped and removed.'
+                    Write-Host '[Jelibox] Start the web server when you sign in to Windows?' -ForegroundColor Cyan
+                    Write-Host '          1  Yes   it starts by itself every time you sign in (a shortcut in your Startup folder, no'
+                    Write-Host '                   administrator rights), so Jelibox is always there in your browser (also from another computer).'
+                    Write-Host '          2  No    no Startup shortcut (an earlier one of this folder is removed); it starts when you open Jelibox'
+                    Write-Host '                   from its Desktop shortcut.'
                     $answer = Read-Host "          Your choice [1/2, Enter = $default]"
                 } catch {
                     Say 'No keyboard available - using the default.'
@@ -213,7 +213,7 @@ function Install-Jelibox {
                 $web = if ($answer -eq '1') { 'yes' } elseif ($answer -eq '2') { 'no' } elseif ($default -eq '2') { 'no' } else { 'yes' }
             }
             $env:JELIBOX_WEB = $web
-            Say ("Installing: " + $(if ($web -eq 'yes') { 'app + web version' } else { 'app only' }))
+            Say ("Installing: " + $(if ($web -eq 'yes') { 'the web server starts when you sign in' } else { 'the web server starts when you open Jelibox' }))
         }
 
         if (-not $archive) {
@@ -256,7 +256,7 @@ function Install-Jelibox {
         Say 'Setting up Python and the dependencies. Windows asks for permission only if the Visual C++ runtime is missing.'
         Say 'It opens in its own window and shows its progress there.'
         Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', "`"$bat`"" -WorkingDirectory $dest
-        Say "When it says JELIBOX IS READY, open the Jelibox shortcut on your Desktop."
+        Say "When it says JELIBOX IS READY, open the Jelibox shortcut on your Desktop (it opens in your browser)."
         if ($env:JELIBOX_WEB -eq 'yes') { Say 'The web server is started there too; its address is shown in that window.' }
     }
     finally {

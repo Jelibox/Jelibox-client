@@ -3,7 +3,6 @@
 One command to check everything:
 
     python tests/run.py              # all groups
-    python tests/run.py --fast       # skip the GUI group (no display needed)
     python tests/run.py --only unit,repo
     python tests/run.py -v           # show every test name
     python tests/run.py -k assistant # only tests whose name matches
@@ -12,10 +11,8 @@ Groups (each runs in its own Python process, because the real modules freeze
 workspace globals at import time):
 
     repo         repo hygiene: compile, branding, licence, installers, assets, no hard-coded paths
-    unit         pure logic: config, theme contrast, merge geometry, validators
-    integration  real modules on an isolated temp workspace: classes, VOC/YOLO, Label Assistant
-                 flow (fake model), imports, the Streamlit page
-    gui          the real Tk windows: header, buttons, dialogs, theme restart, picker
+    unit         pure logic: settings, merge geometry, validators, the web server's pieces
+    integration  real modules on an isolated temp workspace: classes, VOC/YOLO, imports, counts
 
 Nothing here touches your real data: every test works in a temp directory, and
 at the end the runner verifies that configs/, vocdataset/, YOLOdataset/,
@@ -32,7 +29,7 @@ import sys
 import time
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-GROUPS = ["repo", "unit", "integration", "gui"]
+GROUPS = ["repo", "unit", "integration"]
 GUARDED = ["configs", "vocdataset", "YOLOdataset", "models", "datasetsInput"]
 
 
@@ -101,14 +98,11 @@ def main():
             pass
     ap = argparse.ArgumentParser(description="Run all Jelibox checks.")
     ap.add_argument("--only", help="comma separated groups: " + ",".join(GROUPS))
-    ap.add_argument("--fast", action="store_true", help="skip the GUI group")
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("-k", dest="pattern", help="only run tests whose name matches this substring")
     args = ap.parse_args()
 
     groups = [g.strip() for g in args.only.split(",")] if args.only else list(GROUPS)
-    if args.fast and "gui" in groups:
-        groups.remove("gui")
     unknown = [g for g in groups if g not in GROUPS]
     if unknown:
         ap.error(f"unknown group(s): {unknown}")

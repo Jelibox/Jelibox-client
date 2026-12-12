@@ -129,7 +129,7 @@ def install_yolo(best, target):
 
 
 def select_in_assistant(workspace, head_path, weights, base_dir=BASE_DIR):
-    """Point Label Assistant at the new head: head path (relative to the Jelibox folder, so Move Jelibox keeps
+    """Point Label Assistant at the new head: head path (relative to the Jelibox folder, so the install can be moved and it keeps
     working), the detector it was trained on (only when that is a file on disk) and an empty class map (the head's
     classes are the workspace's classes, so they map by name)."""
     a = wcfg.get_assistant(workspace)

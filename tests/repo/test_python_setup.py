@@ -277,7 +277,6 @@ class InstallerWiringTests(unittest.TestCase):
             self.assertIn("--managed-python", text, name)            # never pick the user's own Python
             self.assertIn("--no-bin", text, name)                    # no python shim on PATH
             self.assertIn("UV_PYTHON_INSTALL_DIR", text, name)       # inside the Jelibox folder
-            self.assertIn("tkinter", text, name)
         self.assertIn("UV_PYTHON_INSTALL_REGISTRY", read("tools/setup_python.ps1"))   # `py -3.12` must not find it
 
     def test_every_installer_asks_about_the_nvidia_gpu_and_cpu_installs_get_no_cuda_packages(self):

@@ -147,18 +147,18 @@ if "%GPU_TYPE%"=="NVIDIA" (
 )
 
 :: =========================================================
-:: 1a2. APP + WEB, OR THE APP ONLY?
-:: install.ps1 asks this itself and passes the answer in JELIBOX_WEB (yes or no); started on its own, this asks it.
-:: Yes = the web version too: a server you open in a browser, started for you every time you sign in to Windows
-:: (a shortcut in your Startup folder, no administrator rights). No = just the desktop app; a web server of an
-:: earlier install in this folder is stopped and removed.
+:: 1a2. START THE WEB SERVER WHEN YOU SIGN IN?
+:: Jelibox is a web server you open in a browser (also from another computer on your network). install.ps1 asks this
+:: itself and passes the answer in JELIBOX_WEB (yes or no); started on its own, this asks it.
+:: Yes = the server is started for you every time you sign in to Windows (a shortcut in your Startup folder, no
+:: administrator rights). No = no Startup shortcut (one of an earlier install in this folder is stopped and removed);
+:: the Jelibox shortcut on your Desktop starts the server when you open it. The web packages are installed either way.
 :: =========================================================
 if defined JELIBOX_WEB goto WEB_PRESET
 echo.
-echo     Yes = the desktop app AND the web version ^(a server you open in a browser, also from another computer
-echo           on your network; it starts by itself when you sign in to Windows^).
-echo     No  = just the desktop app.
-choice /c YN /m "Also install the web version"
+echo     Yes = the web server starts by itself when you sign in to Windows ^(a shortcut in your Startup folder^).
+echo     No  = it starts only when you open Jelibox from its Desktop shortcut.
+choice /c YN /m "Start the web server when you sign in"
 if errorlevel 2 (
     set WEB_CHOICE=no
 ) else (
@@ -179,9 +179,9 @@ if /i "%JELIBOX_WEB%"=="yes" (
 
 :WEB_DONE
 if "%WEB_CHOICE%"=="yes" (
-    echo [OK] Installing: app + web version.
+    echo [OK] Installing Jelibox: the web server starts when you sign in.
 ) else (
-    echo [OK] Installing: app only.
+    echo [OK] Installing Jelibox: the web server starts when you open Jelibox.
 )
 :: An update must not run under the old server: stop it before any package is replaced. A server that was running
 :: (install.ps1 may have stopped it already and says so in JELIBOX_WEB_WAS_RUNNING) is started again at the end, and
@@ -307,17 +307,15 @@ if %ERRORLEVEL% NEQ 0 (
 )
 echo [OK] Dependencies installed successfully.
 
-:: The web version's packages (the web server and its uploads). Only when the web version was chosen.
-if not "%WEB_CHOICE%"=="yes" goto WEB_PACKAGES_DONE
-echo [*] Installing the web version's packages...
+:: The web server and its uploads (Jelibox is the web version, so this is not optional).
+echo [*] Installing the web server's packages...
 "%VENV_PY%" -m pip install -r "%~dp0requirements-web.txt" --retries 5 --timeout 30
 if errorlevel 1 (
-    echo [WARNING] The web packages could not be installed. The web version will not be started.
-    set WEB_STATUS=FAILED
-) else (
-    echo [OK] Web packages installed.
+    echo [ERROR] The web server's packages could not be installed. Check your internet connection and try again.
+    set FAILED=1
+    goto END
 )
-:WEB_PACKAGES_DONE
+echo [OK] Web packages installed.
 
 :: CLIP powers the YOLO-World Label Assistant. Installed from a zip archive so
 :: git is not required. Non-fatal: without it only YOLO-World is unavailable.
@@ -340,8 +338,8 @@ set "PS_SCRIPT=%TEMP%\jelibox_shortcut.ps1"
 
 > "%PS_SCRIPT%" echo $rootPath = Split-Path -Parent "%~f0"
 >> "%PS_SCRIPT%" echo $desktop = [Environment]::GetFolderPath('Desktop')
->> "%PS_SCRIPT%" echo $pythonExe = Join-Path $rootPath 'venv\Scripts\python.exe'
->> "%PS_SCRIPT%" echo $scriptPath = Join-Path $rootPath 'utils\Annotator.py'
+>> "%PS_SCRIPT%" echo $pythonExe = Join-Path $rootPath 'venv\Scripts\pythonw.exe'
+>> "%PS_SCRIPT%" echo $scriptPath = Join-Path $rootPath 'utils\open_web.py'
 >> "%PS_SCRIPT%" echo $iconPath = Join-Path $rootPath 'assets\jelibox.ico'
 >> "%PS_SCRIPT%" echo $rootShortcut = Join-Path $rootPath 'Jelibox Launcher.lnk'
 >> "%PS_SCRIPT%" echo $desktopShortcut = Join-Path $desktop 'Jelibox.lnk'
@@ -351,13 +349,13 @@ set "PS_SCRIPT=%TEMP%\jelibox_shortcut.ps1"
 >> "%PS_SCRIPT%" echo $sc1.TargetPath = $pythonExe
 >> "%PS_SCRIPT%" echo $sc1.Arguments = '"' + $scriptPath + '"'
 >> "%PS_SCRIPT%" echo $sc1.WorkingDirectory = $rootPath
->> "%PS_SCRIPT%" echo $sc1.Description = 'Local Annotation Tool'
+>> "%PS_SCRIPT%" echo $sc1.Description = 'Annotate datasets with Jelibox (opens in your browser)'
 >> "%PS_SCRIPT%" echo if (Test-Path $iconPath^) { $sc1.IconLocation = $iconPath }
 >> "%PS_SCRIPT%" echo $sc1.Save(^)
 
 >> "%PS_SCRIPT%" echo $sc2 = $ws.CreateShortcut($desktopShortcut)
 >> "%PS_SCRIPT%" echo $sc2.TargetPath = $rootShortcut
->> "%PS_SCRIPT%" echo $sc2.Description = 'Local Annotation Tool'
+>> "%PS_SCRIPT%" echo $sc2.Description = 'Annotate datasets with Jelibox (opens in your browser)'
 >> "%PS_SCRIPT%" echo if (Test-Path $iconPath^) { $sc2.IconLocation = $iconPath }
 >> "%PS_SCRIPT%" echo $sc2.Save(^)
 
@@ -428,9 +426,8 @@ if "%CLIP_STATUS%"=="FAILED" (
 )
 
 echo.
-echo Desktop shortcut created:
-echo.
-echo   Jelibox.lnk
+echo Open Jelibox from the Desktop shortcut ^(Jelibox.lnk^); it opens in your browser,
+echo or go to http://localhost:8420 ^(sign in as admin / admin; you are asked for a new password^).
 echo.
 echo Thank you for using Jelibox.
 echo =========================================================

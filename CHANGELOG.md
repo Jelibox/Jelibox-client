@@ -9,12 +9,14 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
-### Removed
+## [2.0.0] - 2026-12-12
 
-- **The Tkinter desktop version.** Jelibox is the web version only now: `Annotator.py` and every window (the workspace picker, the annotation window, the Train, Export, Analyze and Label Assistant dialogs), Move Jelibox, the Streamlit stream page and the old training scripts are gone. Use the browser: http://localhost:8420.
-
-### Changed
-
+### Removed
+
+- **The Tkinter desktop version.** Jelibox is the web version only now: `Annotator.py` and every window (the workspace picker, the annotation window, the Train, Export, Analyze and Label Assistant dialogs), Move Jelibox, the Streamlit stream page and the old training scripts are gone. Use the browser: http://localhost:8420.
+
+### Changed
+
 - **The installers install the web server always.** The question is now "start the web server when you sign in / when the computer boots?" (Yes adds the Startup shortcut / systemd user service, No removes it); the web packages are installed either way, and Python no longer needs Tkinter. The Desktop shortcut and the Application Menu entry now start the server if it is not running and open the page in your browser (`utils/open_web.py`).
 
 ## [1.9.0] - 2026-12-07
@@ -329,7 +331,8 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 - The redundant top-right mode and "Text: ON" badges.
 - The neon "cyber terminal" look.
 
-[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/Jelibox/Jelibox-client/compare/v1.9.0...v2.0.0
 [1.9.0]: https://github.com/Jelibox/Jelibox-client/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/Jelibox/Jelibox-client/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/Jelibox/Jelibox-client/compare/v1.7.0...v1.7.1

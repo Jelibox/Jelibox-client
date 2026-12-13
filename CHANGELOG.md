@@ -9,6 +9,10 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
+### Changed
+
+- **Mix picture replaces the "Mix the pictures before tagging them" box in the Train window.** The new **Mix picture** button next to **Reset tags** mixes the labelled pictures (and the background ones when that box is ticked) and tags ALL of them again at the Train / Valid / Test shares of the bar, in one go. The tags they had are replaced (it asks first). **Refresh** tags only the pictures that have none, in order.
+
 ## [2.1.0] - 2026-12-13
 
 ### Added

@@ -951,6 +951,14 @@ export function openEditor(root, instance, env) {
       } catch (err) { say(err.message); }
       await loadAgent();
     },
+    async refreshTags() {                                  // the Train window changed the split tags (Refresh, Reset, Mix)
+      try {
+        const fresh = await api(`ws/${enc(S.instance)}`);
+        S.tagCounts = fresh.tag_counts || null;
+        if (S.name) S.tag = (await api(`ws/${enc(S.instance)}/annotations/${enc(S.name)}`)).tag || null;
+        updatePanels();
+      } catch (err) { /* the numbers come back with the next picture */ }
+    },
     reviewNext: () => reviewNext(true),
     async reloadAll() {                                    // Auto-annotate wrote files: show what is on disk now
       try {

@@ -62,16 +62,16 @@ export async function openTrain(ed) {
     const dataInfo = h('div', {}), counted = h('span', { class: 'muted', style: 'font-size:12px' }), notes = h('div', { style: 'color:var(--amber);font-size:12px' });
     const refresh = h('button', { class: 'btn small', onclick: recount, title: 'Count the pictures again, and give a tag (train / valid / test) to the pictures that have none' }, '⟳ Refresh');
     const resetTags = h('button', { class: 'btn small', onclick: resetAllTags, title: 'Take the train / valid / test tag off every picture of this workspace' }, 'Reset tags');
+    const mixTags = h('button', { class: 'btn small', onclick: mixAllTags, title: 'Mix the pictures, then tag them train / valid / test again at the shares of the bar below' }, 'Mix picture');
     const tagInfo = h('div', { class: 'muted', style: 'font-size:12px;margin:2px 0 6px;white-space:pre-line' });
     const valShare = h('input', { type: 'number', min: 5, max: 50, value: 20, onchange: () => drawData() });
     const split = splitBar({ train: 70, valid: 20, onChange: () => drawData() });
     const bg = h('input', { type: 'checkbox', onchange: () => drawData() }); bg.checked = !!background();
     const bgLabel = h('label', { class: 'check' }, bg, h('span', {}));
-    const shuffle = h('input', { type: 'checkbox', title: 'Applies to the pictures that get a tag now. Pictures that already have a tag keep it (Reset tags first to mix them all).' });
     const headVal = h('div', { class: 'inline' }, h('span', { class: 'muted' }, 'Validation share (last images)'), valShare, '%');
-    const yoloSplit = h('div', {}, split.node, bgLabel, h('label', { class: 'check' }, shuffle, ' Mix the pictures before tagging them (random)'));
+    const yoloSplit = h('div', {}, split.node, bgLabel);
     const dataCard = h('div', { class: 'xcard' }, h('div', { class: 'xhead' }, h('b', {}, 'DATA')), dataInfo,
-      h('div', { class: 'inline', style: 'margin:6px 0' }, refresh, resetTags, counted), tagInfo, headVal, yoloSplit, notes);
+      h('div', { class: 'inline', style: 'margin:6px 0' }, refresh, resetTags, mixTags, counted), tagInfo, headVal, yoloSplit, notes);
 
     function drawData() {
       const n = labelled();
@@ -113,33 +113,51 @@ export async function openTrain(ed) {
       const wanted = labelled() + (bg.checked ? background() : 0);
       const missing = Math.max(0, wanted - tagged);
       tagInfo.hidden = kind !== 'yolo';
+      mixTags.style.display = kind === 'yolo' ? '' : 'none';
       tagInfo.textContent = tagged
         ? `Split tags: ${t.train} train · ${t.valid} valid · ${t.test} test` + (c.counted && missing ? ` · about ${missing} without a tag yet (Refresh, or the training itself, gives them one).` : '.')
-          + '\nThe training uses the tags. The shares above and Mix only decide the tag of pictures that have none.'
-        : 'No picture has a split tag yet: the training gives them one (by the shares above, mixed if ticked) and keeps it for the next time.';
+          + '\nThe training uses the tags. The shares above only decide the tag of pictures that have none; Mix picture tags all of them again, in random order.'
+        : 'No picture has a split tag yet: the training gives them one (by the shares above) and keeps it for the next time.';
     }
     async function resetAllTags() {
-      if (!await confirmBox('Reset tags', 'Take the train / valid / test tag off every picture of this workspace? The next training or export tags them again (by the shares in this window, mixed if ticked).', 'Reset tags', true)) return;
+      if (!await confirmBox('Reset tags', 'Take the train / valid / test tag off every picture of this workspace? The next training or export tags them again (by the shares in this window, in order).', 'Reset tags', true)) return;
       resetTags.disabled = true;
       try {
         const started = await api(`${base}/train/reset-tags`, 'POST', {});
         await watchJob('Removing the split tags', started);
         const fresh = await api(`${base}/train?polygon=${ed.polygon() ? 1 : 0}`);
         Object.assign(info, fresh); Object.assign(c, fresh.counts);
+        if (ed.refreshTags) ed.refreshTags();
       } catch (err) { toast(err.message); }
       resetTags.disabled = false;
+      drawData();
+    }
+    async function mixAllTags() {
+      const g = split.get(), rest = Math.max(0, 100 - g.train - g.valid), use = bg.checked && !!background();
+      if (!await confirmBox('Mix picture', `Mix the pictures and tag them again: ${g.train}% train, ${g.valid}% valid, ${rest}% test?\n\nThe tags they have now are replaced. (Tags you set by hand in the editor are replaced too.)`, 'Mix and tag', true)) return;
+      mixTags.disabled = true;
+      try {
+        const started = await api(`${base}/train/mix-tags`, 'POST', { valid_pct: g.valid, test_pct: rest, background: use });
+        await watchJob('Mixing and tagging the pictures', started);
+        const fresh = await api(`${base}/train?polygon=${ed.polygon() ? 1 : 0}`);
+        Object.assign(info, fresh); Object.assign(c, fresh.counts);
+        toast('Mixed and tagged.');
+        if (ed.refreshTags) ed.refreshTags();
+      } catch (err) { toast(err.message); }
+      mixTags.disabled = false;
       drawData();
     }
     async function recount() {
       refresh.disabled = true; refresh.textContent = 'Counting ...';
       try {
         const g = split.get();
-        const tag = kind === 'yolo' ? { valid_pct: g.valid, test_pct: Math.max(0, 100 - g.train - g.valid), shuffle: shuffle.checked, background: bg.checked && !!background() } : undefined;
+        const tag = kind === 'yolo' ? { valid_pct: g.valid, test_pct: Math.max(0, 100 - g.train - g.valid), background: bg.checked && !!background() } : undefined;
         const started = await api(`${base}/train/recount`, 'POST', { tag });
         await watchJob('Counting the pictures', started);
         const fresh = await api(`${base}/train?polygon=${ed.polygon() ? 1 : 0}`);
         Object.assign(info, fresh); Object.assign(c, fresh.counts);
         bg.checked = !!background();
+        if (ed.refreshTags) ed.refreshTags();
       } catch (err) { toast(err.message); }
       refresh.disabled = false; refresh.textContent = '⟳ Refresh';
       drawData();
@@ -260,7 +278,7 @@ export async function openTrain(ed) {
         ? { kind, resume: true, batch: resumeBatch.value, pause_after_hours: resumeHours.value, polygon: ed.polygon(), confirm }
         : kind === 'yolo'
         ? { kind, pause_after_hours: hoursIn.value, base: baseIn.value.trim(), imgsz: sq.value, epochs: epochs.value, batch: batch.value, lr: lr.value, freeze: freeze.value,
-          weight_decay: wd.value, valid_pct: g.valid, test_pct: g.test, shuffle: shuffle.checked, background: bg.checked && !!background(),
+          weight_decay: wd.value, valid_pct: g.valid, test_pct: g.test, background: bg.checked && !!background(),
           'continue': cont.checked && info.has_model, augment: picker ? picker.get() : null, polygon: ed.polygon(), confirm }
         : { kind, detector: detIn.value.trim(), taps: taps.value, height: hh.value, width: ww.value, epochs: epochs.value, batch: batch.value,
           lr: lr.value, val_share: valShare.value, class_weights: cw.checked, hflip: flip.checked, polygon: ed.polygon(), confirm };

@@ -9,8 +9,10 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
-### Changed
+## [2.1.1] - 2026-12-14
 
+### Changed
+
 - **Mix picture replaces the "Mix the pictures before tagging them" box in the Train window.** The new **Mix picture** button next to **Reset tags** mixes the labelled pictures (and the background ones when that box is ticked) and tags ALL of them again at the Train / Valid / Test shares of the bar, in one go. The tags they had are replaced (it asks first). **Refresh** tags only the pictures that have none, in order.
 
 ## [2.1.0] - 2026-12-13
@@ -344,7 +346,8 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 - The redundant top-right mode and "Text: ON" badges.
 - The neon "cyber terminal" look.
 
-[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v2.1.1...HEAD
+[2.1.1]: https://github.com/Jelibox/Jelibox-client/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/Jelibox/Jelibox-client/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/Jelibox/Jelibox-client/compare/v1.9.0...v2.0.0
 [1.9.0]: https://github.com/Jelibox/Jelibox-client/compare/v1.8.0...v1.9.0

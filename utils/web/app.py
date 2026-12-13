@@ -17,12 +17,14 @@ from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from .. import assistant_modes, workspace_counts, workspace_manager
-from . import analysis_api, assistant_api, editor_api, export_api, stream_api, sysmon, workspaces_api
+from . import agent_api, analysis_api, chat_api, assistant_api, editor_api, export_api, stream_api, sysmon, workspaces_api
 from .exporting import Downloads
 from .streaming import Streams
 from .training import TrainingManager
 from .importing import Uploads
 from .jobs import JobManager
+from .agent_tokens import AgentTokens
+from .chat_agent import Chats, Settings
 from .users import LoginThrottle, UserError, UserStore
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -59,6 +61,8 @@ async def body_of(request):
 
 def create_app(users_path=None, base_dir=BASE_DIR):
     store = UserStore(users_path or os.path.join(base_dir, "configs", "_users.json"))
+    agent_tokens = AgentTokens()
+    chats = Chats(Settings(os.path.join(os.path.dirname(store.path), "_claude.json")), agent_tokens, base_dir)
     throttle = LoginThrottle()
     jobs = JobManager()
     uploads = Uploads(os.path.join(base_dir, "temp", "uploads"))
@@ -70,8 +74,20 @@ def create_app(users_path=None, base_dir=BASE_DIR):
     def user_of(request):
         return store.user_for_token(request.cookies.get(COOKIE))
 
-    def guard(request, admin=False):
-        """(user, None) when the call may go on, else (None, the error response to send)."""
+    def guard(request, admin=False, agent=False, write=False):
+        """(user, None) when the call may go on, else (None, the error response to send). An agent token
+        (`Authorization: Bearer jb_...`) is only accepted where `agent` is set (the /api/agent routes), and needs a
+        token that may write where `write` is set; it is not a session, so no cookie or X-Jelibox header is involved."""
+        header = request.headers.get("authorization", "")
+        if header.lower().startswith("bearer "):
+            record = agent_tokens.verify(header[7:].strip())
+            if record is None:
+                return None, fail("This agent token is not valid (any more).", 401)
+            if not agent or admin:
+                return None, fail("An agent token can only use /api/agent.", 403)
+            if write and not record["write"]:
+                return None, fail("This agent token is read-only.", 403)
+            return {"name": "agent:" + record["name"], "admin": False, "must_change": False, "agent": record}, None
         if request.method not in SAFE_METHODS:
             if request.headers.get("x-jelibox") != "1":
                 return None, fail("Missing X-Jelibox header.", 403)
@@ -241,6 +257,8 @@ def create_app(users_path=None, base_dir=BASE_DIR):
         *analysis_api.routes(guard, jobs, base_dir),
         *editor_api.routes(guard, base_dir),
         *assistant_api.routes(guard, jobs, base_dir),
+        *agent_api.routes(guard, jobs, base_dir, agent_tokens),
+        *chat_api.routes(guard, base_dir, chats),
         *export_api.routes(guard, jobs, base_dir, downloads, trainer),
         *stream_api.routes(guard, jobs, base_dir, streams),
         Route("/api/{rest:path}", not_found),
@@ -248,6 +266,8 @@ def create_app(users_path=None, base_dir=BASE_DIR):
     ]
     app = Starlette(routes=routes, middleware=[Middleware(SecurityHeaders)])
     app.state.store = store
+    app.state.agent_tokens = agent_tokens
+    app.state.chats = chats
     app.state.trainer = trainer
     app.state.jobs = jobs
     app.state.downloads = downloads

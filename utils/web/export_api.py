@@ -8,6 +8,7 @@ Export and training routes of the web API.
   /api/ws/<dataset>/train            GET what the setup shows, POST start
   /api/ws/<dataset>/train/recount    count the pictures again (a job); {"tag": {...}} also tags the untagged ones
   /api/ws/<dataset>/train/reset-tags remove every split tag of the workspace (a job)
+  /api/ws/<dataset>/train/mix-tags   mix the pictures and tag them again at the shares {valid_pct, test_pct, background} (a job)
   /api/ws/<dataset>/train/checkpoint GET the checkpoint of the full training as a .zip (a model folder, see model_bundle.py)
   /api/train                         the training that runs now, or the last one; .../pause .../finish-early .../stop .../dismiss
 """
@@ -147,6 +148,28 @@ def routes(guard, jobs, base_dir, downloads, trainer):
             return JSONResponse(jobs.start("count", "Removing the split tags", user["name"], run).public(), status_code=202)
         return await call(request, work)
 
+    async def mix_tags(request):
+        data = await body_of(request)
+
+        def work(ws, user):
+            running = process_guard.running_training(ws.base_dir)
+            if running and running.get("workspace") == ws.name:
+                raise EditError("A training is running in this workspace. Wait until it is done.")
+            valid = exporting._int(data.get("valid_pct", 20), "The validation share", 0, 100)
+            test = exporting._int(data.get("test_pct", 0), "The test share", 0, 100)
+            if valid + test > 100:
+                raise EditError("The validation and test shares together are over 100 %.")
+            use_background = bool(data.get("background"))
+
+            def run(job):
+                try:
+                    workspace_counts.mix_tags(ws.name, valid, test, use_background)
+                except ValueError as exc:
+                    raise EditError(str(exc))
+                return workspace_counts.recount(ws.name)
+            return JSONResponse(jobs.start("count", "Mixing and tagging the pictures", user["name"], run).public(), status_code=202)
+        return await call(request, work)
+
     async def train_state(request):
         user, error = guard(request)
         if error:
@@ -180,6 +203,7 @@ def routes(guard, jobs, base_dir, downloads, trainer):
         Route(base + "/train", train, methods=["GET", "POST"]),
         Route(base + "/train/recount", recount, methods=["POST"]),
         Route(base + "/train/reset-tags", reset_tags, methods=["POST"]),
+        Route(base + "/train/mix-tags", mix_tags, methods=["POST"]),
         Route(base + "/train/checkpoint", checkpoint),
         Route("/api/downloads/{token}", download),
         Route("/api/train", train_state),

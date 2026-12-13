@@ -94,6 +94,43 @@ class TrainWindowTests(TagBase):
         counts = self.client.get(self.url).json()["counts"]
         self.assertEqual(counts["tags"]["untagged"], 0)
 
+    def test_mix_replaces_every_tag_with_a_new_random_one_at_the_shares(self):
+        from unittest import mock
+        self.label_two()
+        self.tag("a.png", "test")
+        self.tag("b.png", "test")
+        self.tag("c.jpg", "valid")                                     # not labelled: not part of the training, keeps its tag
+
+        class Reversed:                                               # a "random" order that is not the order of the names
+            def __init__(self, seed=None):
+                pass
+
+            def shuffle(self, items):
+                items.reverse()
+        with mock.patch("utils.workspace_counts.random.Random", Reversed):
+            self.finish(self.post(f"{self.url}/mix-tags", {"valid_pct": 50, "test_pct": 0, "background": False}))
+        tags = self.splits().get()
+        self.assertEqual((tags["b"], tags["a"], tags["c"]), ("train", "valid", "valid"))
+        self.assertEqual(self.client.get(self.url).json()["tag_counts"]["test"], 0)
+
+    def test_mix_needs_two_labelled_pictures_and_sane_shares(self):
+        res = self.post(f"{self.url}/mix-tags", {"valid_pct": 20, "test_pct": 0})
+        self.assertEqual(res.status_code, 202)
+        for _ in range(200):
+            job = self.client.get(f"/api/jobs/{res.json()['id']}").json()
+            if job["state"] != "running":
+                break
+            time.sleep(0.05)
+        self.assertEqual(job["state"], "error")
+        self.assertIn("at least 2", job["error"])
+        self.assertEqual(self.splits().get(), {})
+        self.assertEqual(self.post(f"{self.url}/mix-tags", {"valid_pct": 80, "test_pct": 40}).status_code, 400)
+        self.assertEqual(self.post(f"{self.url}/mix-tags", {"valid_pct": 500}).status_code, 400)
+
+    def test_mix_needs_a_signed_in_user(self):
+        self.post("/api/logout")
+        self.assertEqual(self.client.post(f"{self.url}/mix-tags", json={}, headers=H).status_code, 401)
+
     def test_a_wrong_share_is_refused(self):
         res = self.post(f"{self.url}/recount", {"tag": {"valid_pct": 500}})
         self.assertEqual(res.status_code, 400)

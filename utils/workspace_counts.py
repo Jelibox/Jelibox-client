@@ -82,6 +82,22 @@ def give_tags(workspace, valid_pct=20, test_pct=0, shuffle=False, background=Fal
                                 random.Random(time.time_ns()) if shuffle else None)
 
 
+def mix_tags(workspace, valid_pct=20, test_pct=0, background=False):
+    """Mix the pictures, then give every labelled picture (and the background ones when `background`) a NEW tag at the
+    shares of the Train window. Tags that were there are replaced; pictures that are not part of the training keep theirs."""
+    folders = [wm.instance_path(name) for name in wm.list_workspaces().get(workspace, [])]
+    pairs, empty = head_data.scan_labels(folders, labels_folder(workspace))
+    items = pairs + empty if background else pairs
+    if len(items) < 2:
+        raise ValueError("Need at least 2 labelled pictures to mix and tag.")
+    store = tags_of(workspace)
+    names = [p[0] for p in items]
+    store.update({split_tags.key(n): None for n in names})             # everything of the training is untagged again ...
+    split_tags.tag_untagged(store, names, split_tags.fractions_to_targets(valid_pct / 100, test_pct / 100),
+                            random.Random(time.time_ns()))             # ... and mixed before it gets its tag
+    return split_tags.count(store.get()[split_tags.key(n)] for n in names)
+
+
 def get(workspace):
     """The stored numbers of a workspace, or None when it was never counted."""
     entry = _read().get(workspace)

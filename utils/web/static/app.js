@@ -6,6 +6,7 @@ const state = { user: null, workspaces: [], selected: null, open: new Set(), mod
 import { h, api, toast, dialog, theme, setTheme, whenSignedOut, watchJob, pickServer } from './ui.js';
 import { openEditor } from './editor.js';
 import { openAnalyze } from './analyze.js';
+import { claudeSettings } from './chat.js';
 import { monitorPanel } from './sysmon.js';
 
 whenSignedOut(() => { if (state.user) { state.user = null; render(); } });
@@ -34,7 +35,7 @@ function authShell(form) {
       h('button', { class: 'btn ghost auth-theme', type: 'button', onclick: () => { setTheme(theme() === 'dark' ? 'light' : 'dark'); render(); } },
         theme() === 'dark' ? 'Light' : 'Dark'),
       form,
-      h('p', { class: 'auth-foot' }, 'Jelibox runs on your own computer. Your pictures never leave it.'),
+      h('p', { class: 'auth-foot' }, 'Jelibox runs on your own computer. Your pictures stay on it unless you use the optional Claude chat.'),
       h('p', { class: 'auth-foot' }, 'Official Jelibox software. Get it only from ',
         h('a', { href: 'https://github.com/Jelibox/Jelibox-client', target: '_blank', rel: 'noopener noreferrer' }, 'github.com/Jelibox/Jelibox-client'), '.')));
 }
@@ -149,6 +150,7 @@ function manageUsers() {
           try { await api('users', 'POST', { username: name.value, password: pass.value }); draw(); }
           catch (e) { error.textContent = e.message; error.hidden = false; }
         } }, 'Add user'),
+        h('button', { class: 'btn', title: 'Claude Code on this server: is it ready, and which model the Claude chat uses', onclick: () => { overlay.remove(); claudeSettings(); } }, 'Claude Code'),
         h('button', { class: 'btn', onclick: () => overlay.remove() }, 'Close')));
   }
   draw().catch((e) => { box.textContent = e.message; });

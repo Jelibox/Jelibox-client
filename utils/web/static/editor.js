@@ -6,6 +6,8 @@ import { runAssist, inferDialog, settingsDialog } from './assistant.js';
 import { openExportDataset, openExportModel } from './export.js';
 import { openTrain } from './train.js';
 import { openStream } from './stream.js';
+import { agentDialog } from './agents.js';
+import { openChat } from './chat.js';
 
 const MIN_BOX = 8;                 // pixels of the original picture (smaller boxes are ignored, like the desktop)
 const HISTORY_LIMIT = 200;
@@ -21,6 +23,7 @@ export function openEditor(root, instance, env) {
     hidden: new Set(), showText: true, undo: [], redo: [], prev: null, unreviewed: new Set(),
     view: { scale: 1, ox: 0, oy: 0 }, mouse: null, drag: null, space: false,
     dirty: false, saveState: 'idle', timer: null, busy: false, closed: false, filter: '', gen: 0,
+    agent: {},                                  // pictures an AI agent wrote that nobody reviewed yet: name -> run id
     tag: null, tagCounts: null,                 // the picture's split tag (train / valid / test) and the counts of this dataset
   };
   let saveChain = Promise.resolve(true);
@@ -43,6 +46,15 @@ export function openEditor(root, instance, env) {
   const bRedo = hb('Redo', () => redo(), { title: 'Ctrl+Y or Ctrl+Shift+Z' });
   const bMode = hb('Mode', () => toggleMode(), { title: 'Switch between box and polygon (M)' });
   const bMask = hb('ZeroFill: OFF', () => toggleMask(), { title: 'Black out regions of the picture (written to the file when you leave it)' });
+  const bClaude = hb('Claude', () => openChat(ed), { title: 'Ask Claude to annotate or check this dataset (runs the Claude Code that is signed in on the server)' });
+  // locked while Claude Code is not installed / not signed in on the server
+  api('claude').then((c) => {
+    if (c.installed && c.logged_in) return;
+    bClaude.disabled = true;
+    bClaude.title = c.installed ? 'Locked: Claude Code is installed on the server but not signed in (run `claude` there once).'
+      : 'Locked: Claude Code is not installed on the server (install it there and run `claude` once to sign in).';
+  }).catch(() => {});
+  const bAgent = hb('Review', () => agentDialog(ed), { title: 'What Claude wrote here: check it, accept it or put it back' });
   const header = h('div', { class: 'header ed-header' },
     h('button', { class: 'btn', title: 'Back to the workspaces (Esc)', onclick: () => leave() }, '⌂'),
     h('div', { class: 'brand' }, h('img', { src: '/static/jelibox.svg', alt: '' }),
@@ -55,6 +67,7 @@ export function openEditor(root, instance, env) {
     hb('Infer', () => inferDialog(ed), { cls: 'primary', title: 'Label this picture or the whole dataset with the Label Assistant (G)' }),
     hb('Label Assistant', () => settingsDialog(ed), { title: 'Settings of the Label Assistant mode chosen on the workspace page' }),
     hb('Stream', () => openStream(ed), { title: 'Run the trained model on a video file or a YouTube link' }),
+    bClaude, bAgent,
     hb('Train', () => openTrain(ed), { title: 'Train a model on this workspace (T)' }),
     hb('Export Model', () => openExportModel(ed), { title: 'Export the trained model (ONNX, TensorRT ...)' }),
     hb('Export Dataset', () => openExportDataset(ed), { title: 'Export the dataset as YOLO, Pascal VOC or COCO' }),
@@ -69,7 +82,9 @@ export function openEditor(root, instance, env) {
   const tagButtons = TAGS.map(([key, label]) => h('button', { class: 'btn small tagbtn', 'data-tag': key, onclick: () => setTag(key),
     title: `Tag this picture ${key}. Click it again to take the tag off.` }, label));
   const tagNote = h('div', { class: 'ed-tagnote' });
+  const agentBox = h('div', { class: 'ed-agent', hidden: true });
   const left = h('div', { class: 'ed-left' },
+    agentBox,
     h('div', { class: 'ed-sec' }, h('span', {}, 'SPLIT TAG')),
     h('div', { class: 'ed-tags' }, ...tagButtons), tagNote,
     h('div', { class: 'ed-sec' }, h('span', {}, 'CLASSES'), h('span', { class: 'spacer' }),
@@ -150,6 +165,7 @@ export function openEditor(root, instance, env) {
   async function doSave(always) {
     if (!S.name || S.closed) return true;
     if (!S.dirty && !always) return true;
+    if (!S.dirty && S.noMark === S.name) return true;      // an agent's annotations were reverted: leaving must not mark it as done
     if (!S.dirty && S.annotated.has(S.name) && !S.masks.length) return true;
     clearTimeout(S.timer);
     const name = S.name;
@@ -228,9 +244,9 @@ export function openEditor(root, instance, env) {
       if (gen !== S.gen) return;
       S.idx = i; S.name = name; S.img = im; S.w = a.width; S.h = a.height;
       S.bboxes = a.bboxes; S.polygons = a.polygons; S.version = a.version; S.masks = []; S.tag = a.tag || null;
-      S.undo = []; S.redo = []; clearSelection(); S.preview = []; S.maskPts = []; S.dirty = false; S.saveState = 'idle';
+      S.undo = []; S.redo = []; clearSelection(); S.preview = []; S.maskPts = []; S.dirty = false; S.saveState = 'idle'; S.noMark = null;
       try { localStorage.setItem('jelibox-last-' + S.instance, name); } catch (e) { /* private mode */ }
-      fit(); renderImages(); renderTags(); updatePanels();
+      fit(); renderImages(); renderTags(); renderAgent(); updatePanels();
     } catch (err) {
       say(err.message);
     } finally { S.busy = false; }
@@ -249,6 +265,74 @@ export function openEditor(root, instance, env) {
       S.tag = res.tag || null; S.tagCounts = res.counts;
       renderTags(); updateInfo();
     } catch (err) { say(err.message); }
+  }
+
+  // ---- what Claude wrote: the person checks it picture by picture (or in the Review dialog, run by run)
+  async function loadAgent() {
+    try {
+      const got = await api(`ws/${enc(S.instance)}/agent/pending`);
+      S.agent = got.pending || {}; S.deleting = new Set(got.deleting || []);
+    } catch (err) { S.agent = {}; S.deleting = new Set(); }
+    const n = Object.keys(S.agent).length;
+    bAgent.textContent = n ? `Review (${n})` : 'Review';
+    bAgent.classList.toggle('primary', n > 0);
+    renderAgent(); renderImages();
+  }
+
+  function renderAgent() {
+    const run = S.name && S.agent[S.name];
+    agentBox.hidden = !run;
+    if (!run) return;
+    const n = Object.keys(S.agent).length, drop = S.deleting && S.deleting.has(S.name);
+    agentBox.replaceChildren(
+      h('div', { class: 'ed-agent-title' }, drop ? 'Claude proposes deleting this picture' : 'Claude wrote this picture'),
+      h('div', { class: 'ed-tagnote' }, drop
+        ? `${n} picture(s) wait for your check. Delete removes the picture and its annotations for good; Keep it drops the proposal.`
+        : `${n} picture(s) wait for your check. Accept keeps it, Revert puts the old annotations back.`),
+      h('div', { class: 'ed-tags' },
+        h('button', { class: drop ? 'btn small danger' : 'btn small primary', onclick: () => decideHere('accept') }, drop ? 'Delete' : 'Accept'),
+        h('button', { class: drop ? 'btn small primary' : 'btn small danger', onclick: () => decideHere('revert') }, drop ? 'Keep it' : 'Revert'),
+        h('button', { class: 'btn small', title: 'Skip to the next picture to check', onclick: () => reviewNext() }, 'Next ▶')));
+  }
+
+  async function decideHere(action) {
+    const run = S.name && S.agent[S.name];
+    if (!run || S.busy) return;
+    if (S.dirty && !(await saveNow(true))) return;                  // your own edits first: they make the picture yours
+    try {
+      const out = await api(`ws/${enc(S.instance)}/agent/runs/${run}/${action}`, 'POST', { names: [S.name] });
+      if (action === 'revert') {
+        say(out.reverted ? 'Put back the previous annotations.' : 'Left as it is: you edited it after Claude.');
+        const fresh = await api(`ws/${enc(S.instance)}`);
+        S.annotated = new Set(fresh.annotated);
+        if (!S.annotated.has(S.name)) S.noMark = S.name;
+        await reloadAnnotations(); renderImages();
+      } else if (out.deleted) {
+        await env_refreshList();
+        return;
+      } else say('Accepted.');
+      await loadAgent();
+      if (Object.keys(S.agent).length) reviewNext();
+    } catch (err) { say(err.message); }
+  }
+
+  // pictures were deleted by an accepted proposal: read the list again and open a picture that still exists
+  async function env_refreshList() {
+    const fresh = await api(`ws/${enc(S.instance)}`);
+    S.images = fresh.images; S.annotated = new Set(fresh.annotated); S.dirty = false;
+    const keep = Math.min(S.idx, S.images.length - 1);
+    S.name = null;
+    await loadAgent();
+    if (!S.images.length) { say('All pictures were deleted.'); env.home(); return; }
+    say('Deleted.');
+    await show(keep);
+  }
+
+  function reviewNext(includeCurrent = false) {
+    const waiting = S.images.map((name, i) => [name, i]).filter(([name]) => S.agent[name]);
+    if (!waiting.length) { say('Nothing is waiting for your check.'); return; }
+    const next = waiting.find(([, i]) => (includeCurrent ? i >= S.idx : i > S.idx)) || waiting[0];
+    go(next[1]);
   }
 
   async function go(i) {
@@ -753,7 +837,7 @@ export function openEditor(root, instance, env) {
     S.images.forEach((name, i) => {
       if (S.filter && !name.toLowerCase().includes(S.filter)) return;
       if (S.classFilter && !hasClass(name)) return;
-      rows.push(h('div', { class: 'ed-img' + (i === S.idx ? ' on' : '') + (S.annotated.has(name) ? ' done' : ''), 'data-i': i, title: name,
+      rows.push(h('div', { class: 'ed-img' + (i === S.idx ? ' on' : '') + (S.annotated.has(name) ? ' done' : '') + (S.agent[name] ? ' agent' : ''), 'data-i': i, title: S.agent[name] ? name + ' (written by Claude: check it)' : name,
         onclick: () => go(i) }, name));
     });
     imageList.replaceChildren(...rows);
@@ -857,6 +941,17 @@ export function openEditor(root, instance, env) {
       S.unreviewed.add(S.name);
       clearSelection(); touch();
     },
+    async agentChanged(deleted) {                          // a run was accepted / reverted in the Review dialog
+      if (deleted) { try { await env_refreshList(); } catch (err) { say(err.message); } return; }
+      try {
+        const fresh = await api(`ws/${enc(S.instance)}`);
+        S.annotated = new Set(fresh.annotated);
+        if (S.name && !S.annotated.has(S.name)) S.noMark = S.name;
+        await reloadAnnotations();
+      } catch (err) { say(err.message); }
+      await loadAgent();
+    },
+    reviewNext: () => reviewNext(true),
     async reloadAll() {                                    // Auto-annotate wrote files: show what is on disk now
       try {
         const fresh = await api(`ws/${enc(S.instance)}`);
@@ -891,6 +986,7 @@ export function openEditor(root, instance, env) {
       S.curClass = S.classes.length ? S.classes[0].name : null;
       if (!S.images.length) { say('This dataset has no pictures.'); env.home(); return; }
       renderClasses(); renderClassFilter(); renderVisibility(); resize();
+      await loadAgent();
       let first = 0;
       try { first = Math.max(0, S.images.indexOf(localStorage.getItem('jelibox-last-' + instance))); } catch (e) { /* private mode */ }
       await show(first);

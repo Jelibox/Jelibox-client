@@ -49,7 +49,7 @@ class BatchResult:
 
 
 def run_batch(images, *, read_image, predict, load_annotations, save_annotations, classes,
-              only_unlabeled=True, progress=None, should_cancel=None):
+              only_unlabeled=True, progress=None, should_cancel=None, save_empty=True):
     """
     images            image file names, in the order to process
     read_image(name)  -> BGR image array, or None when unreadable
@@ -59,6 +59,7 @@ def run_batch(images, *, read_image, predict, load_annotations, save_annotations
     classes           the workspace's classes; predictions of any other class are dropped
     progress(done, total, name, result)  called before the first image (done=0) and after each one
     should_cancel()   -> True to stop before the next image
+    save_empty        False = a picture with nothing found is left alone instead of saved as a background picture
     """
     res = BatchResult(total=len(images))
     started = time.time()
@@ -93,7 +94,7 @@ def run_batch(images, *, read_image, predict, load_annotations, save_annotations
                     res.added += len(kept)
                 else:
                     res.no_detection += 1
-                    if not (bboxes or polygons):
+                    if save_empty and not (bboxes or polygons):
                         save_annotations(name, img.shape, [], [])
                         res.saved_empty += 1
         except Exception as exc:                                   # one bad image must not stop the run

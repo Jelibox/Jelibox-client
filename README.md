@@ -2,7 +2,7 @@
 
 **Soft to use. Sharp on every object.**
 
-Jelibox is a private, local annotation tool for object detection and segmentation datasets. Import what you already have, label it with four kinds of AI help, see what it really contains in a built-in dashboard, and export it augmented, all on your own computer with no account and no upload. It is a **web app**: install it on one computer and annotate from any browser on your network (the earlier desktop window, built with Tkinter, has been removed).
+Jelibox is a private, local annotation tool for object detection and segmentation datasets. Import what you already have, label it with four kinds of AI help, see what it really contains in a built-in dashboard, and export it augmented, all on your own computer with no account and no upload (the optional Claude chat is the one exception, see below). It is a **web app**: install it on one computer and annotate from any browser on your network (the earlier desktop window, built with Tkinter, has been removed).
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/Jelibox/Jelibox-client)](https://github.com/Jelibox/Jelibox-client/releases/latest)
@@ -31,7 +31,7 @@ It downloads the newest release and gives Jelibox its own private Python (via uv
 
 ## Why Jelibox
 
-- **Private.** Images, labels and models stay on your machine. There is no account to create and nothing to upload.
+- **Private.** Images, labels and models stay on your machine. There is no account to create and nothing to upload, unless you use the optional Claude chat (Claude Code then sends text and pictures to Anthropic).
 - **Four auto-label modes.** Zero-shot prompts (YOLO-World), NVIDIA LocateAnything-3B, a small head you train for your own classes (Custom Model), or SAM 2 learning from your own labels with no training (SAM 2 Dynamic).
 - **Any dataset in, any dataset out.** Import Pascal VOC, YOLO or COCO folders; export YOLO, Pascal VOC or COCO with augmentation, to any drive.
 - **Understand it before you train.** A dashboard of class counts, object sizes and image resolutions, with a warning for objects that will be too small for your model, and a simulation of what resizing to 640 px (or any size) does to them.
@@ -125,6 +125,20 @@ The installer prints the address; the page after sign-in also works on a phone-s
 - The service scripts also work on their own: `powershell -ExecutionPolicy Bypass -File tools\web_service.ps1 -Action status` (or `install`, `remove`, `start`, `stop`) on Windows, `bash tools/web_service.sh status` (same words) on Linux.
 
 Answering *No* (the installer asks again at every install and update) adds no startup entry and removes the one of an earlier install in that folder; the web packages are installed either way and the Jelibox shortcut starts the server when you open it.
+
+## Claude Code inside Jelibox
+
+Ask Claude Code to do annotation work for you and check the result afterwards: "annotate every motorcycle in this workspace", "find the mistakes in my annotations", "label the unlabelled pictures". Claude Code is already an agent: it decides the steps itself (look at pictures, find suspicious boxes, run the detector, save, check its own work) and Jelibox only gives it the tools.
+
+**No terminal, no API key.** The editor has a **Claude** button: a chat where you ask and watch it work. It runs the **Claude Code that is installed and signed in on the server**, with your own Claude subscription: install Claude Code on the computer where Jelibox runs and sign in once there (run `claude`). After that, any browser on your network can use the chat and nothing is set up on those computers. **Until Claude Code is installed and signed in on the server, the button is locked.** Type **/** in the chat for commands: `/compact` (summarize the conversation to free context; Claude Code also compacts long chats by itself), `/clear` (new chat), `/model` (sonnet, opus, haiku or default for this chat), `/artifacts`, `/help`. The chat shows how much context is in use, and chats are kept (also after a restart). One message is capped at 60 steps; say "continue" to go on.
+
+Claude Code can **list datasets and pictures, read annotations, look at a picture, a crop or a contact sheet** (many pictures in one image, the cheapest way to look), run **find suspects** (duplicate boxes, two classes on one object, tiny or sliver boxes, size outliers: no pictures needed), and annotate with Jelibox's own detector (**auto-annotate** with YOLO-World text prompts or the workspace's trained model: precise boxes, pictures with nothing found are left alone) or box by box. It can never delete datasets, train, export, or change classes, tags, users or settings through Jelibox.
+
+**Code and pages.** Claude can also write and run code to help (analysis, converting, charts) with `temp/claude-work` as its working folder, and make a self-contained HTML page (a chart, a report) that the chat offers to open in a sandboxed window (`temp/claude-work/artifacts`; the page can run scripts but cannot reach this site or the network). **This is real code execution on the server, for everyone signed in to Jelibox**, as the user that runs Jelibox: the folder is where Claude works, not a wall. The administrator can switch it off under **Users > Claude Code**; then Claude has only Jelibox's annotation tools.
+
+**Nothing Claude annotates is final.** Every annotation Claude saves through Jelibox goes into a *run* (who, why, when). In the editor the **Review** button counts the pictures waiting for your check, the picture list marks them, and a box above the split tag offers **Accept**, **Revert** (the old annotations come back) and **Next**. The review dialog accepts or reverts a whole run at once. A picture you edited after Claude is never reverted over your work, Claude cannot approve its own run, and its pictures do not teach SAM 2 until you accepted them. Claude is told to change annotations only this way and to do a small preview first, to look at its own result, and to say what it is unsure about; with code switched on that rule is an instruction, not a lock. The model download of YOLO-World still needs your yes.
+
+**Privacy and quota.** Claude Code sends what you type and the pictures Claude looks at to Anthropic, the work counts against that subscription, and everyone signed in to this Jelibox can use the chat.
 
 ## All features
 

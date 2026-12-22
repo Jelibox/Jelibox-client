@@ -2,7 +2,7 @@
 // view. The training runs on the server and goes on when this page is closed; opening the window again shows it.
 
 import { h, api, toast, dialog, confirmBox, notice, watchJob, pickServer } from './ui.js';
-import { splitBar, splitCounts, augPicker } from './export.js';
+import { splitBar, augPicker } from './export.js';
 
 const enc = encodeURIComponent;
 
@@ -60,18 +60,16 @@ export async function openTrain(ed) {
 
     // --- data
     const dataInfo = h('div', {}), counted = h('span', { class: 'muted', style: 'font-size:12px' }), notes = h('div', { style: 'color:var(--amber);font-size:12px' });
-    const refresh = h('button', { class: 'btn small', onclick: recount, title: 'Count the pictures again, and give a tag (train / valid / test) to the pictures that have none' }, '⟳ Refresh');
-    const resetTags = h('button', { class: 'btn small', onclick: resetAllTags, title: 'Take the train / valid / test tag off every picture of this workspace' }, 'Reset tags');
-    const mixTags = h('button', { class: 'btn small', onclick: mixAllTags, title: 'Mix the pictures, then tag them train / valid / test again at the shares of the bar below' }, 'Mix picture');
+    const refresh = h('button', { class: 'btn small', onclick: recount, title: 'Count the pictures again' }, '⟳ Refresh');
+    const resplitBtn = h('button', { class: 'btn small', onclick: openResplit, title: 'Give every picture of this workspace a new split (train / valid / test). The training follows the split the pictures have now.' }, 'Re-split');
     const tagInfo = h('div', { class: 'muted', style: 'font-size:12px;margin:2px 0 6px;white-space:pre-line' });
     const valShare = h('input', { type: 'number', min: 5, max: 50, value: 20, onchange: () => drawData() });
-    const split = splitBar({ train: 70, valid: 20, onChange: () => drawData() });
     const bg = h('input', { type: 'checkbox', onchange: () => drawData() }); bg.checked = !!background();
     const bgLabel = h('label', { class: 'check' }, bg, h('span', {}));
     const headVal = h('div', { class: 'inline' }, h('span', { class: 'muted' }, 'Validation share (last images)'), valShare, '%');
-    const yoloSplit = h('div', {}, split.node, bgLabel);
+    const yoloSplit = h('div', {}, bgLabel);
     const dataCard = h('div', { class: 'xcard' }, h('div', { class: 'xhead' }, h('b', {}, 'DATA')), dataInfo,
-      h('div', { class: 'inline', style: 'margin:6px 0' }, refresh, resetTags, mixTags, counted), tagInfo, headVal, yoloSplit, notes);
+      h('div', { class: 'inline', style: 'margin:6px 0' }, refresh, resplitBtn, counted), tagInfo, headVal, yoloSplit, notes);
 
     function drawData() {
       const n = labelled();
@@ -79,16 +77,18 @@ export async function openTrain(ed) {
         : 'Not counted yet. Press Refresh to count the pictures (the training counts them itself when it starts).';
       bgLabel.lastChild.textContent = ` Use the ${background()} pictures with nothing in them as background (they teach the model what is NOT there)`;
       bgLabel.style.display = kind === 'yolo' && background() ? '' : 'none';
-      if (!c.counted) { dataInfo.textContent = 'The pictures of this workspace were not counted yet.'; notes.textContent = ''; split.setTotal(0); return; }
-      drawTags();
+      resplitBtn.style.display = kind === 'yolo' ? '' : 'none';
+      if (!c.counted) { dataInfo.textContent = 'The pictures of this workspace were not counted yet.'; notes.textContent = ''; tagInfo.textContent = ''; return; }
       let text = `${n} labelled images`;
+      const now = splitNow();
+      tagInfo.hidden = kind !== 'yolo';
+      tagInfo.textContent = now.untagged
+        ? `${now.untagged} picture(s) have no split yet (they come from an older version) and train. Re-split gives every picture one.`
+        : 'The training follows the split the pictures have. Re-split changes it.';
       if (n >= 2) {
         let tr, va, te;
         if (kind === 'yolo') {
-          const total = n + (bg.checked ? background() : 0);
-          split.setTotal(total);
-          const g = split.get();
-          [tr, va, te] = splitCounts(total, g.train, g.valid);
+          [tr, va, te] = [now.train, now.valid, now.test];
           if (bg.checked && background()) text += ` + ${background()} with nothing in them (background)`;
         } else {
           const share = Math.max(5, Math.min(50, parseInt(valShare.value, 10) || 20));
@@ -104,55 +104,45 @@ export async function openTrain(ed) {
       if (n < info.min_labelled) ns.push(`At least ${info.min_labelled} labelled images are needed.`);
       const unused = per.filter(([, k]) => !k).map(([name]) => name);
       if (unused.length && used.length) ns.push('No examples yet for: ' + unused.join(', ') + ' (it will not learn them).');
+      if (kind === 'yolo' && n >= 2 && !now.valid) ns.push('No picture is in the valid part: the training has nothing to score itself on. Press Re-split.');
       notes.textContent = ns.join('  ');
     }
-    // the split tags the pictures carry: a picture keeps its part (train / valid / test) from one training or export to the next
-    function drawTags() {
-      const t = info.tag_counts || { train: 0, valid: 0, test: 0 };
-      const tagged = t.train + t.valid + t.test;
-      const wanted = labelled() + (bg.checked ? background() : 0);
-      const missing = Math.max(0, wanted - tagged);
-      tagInfo.hidden = kind !== 'yolo';
-      mixTags.style.display = kind === 'yolo' ? '' : 'none';
-      tagInfo.textContent = tagged
-        ? `Split tags: ${t.train} train · ${t.valid} valid · ${t.test} test` + (c.counted && missing ? ` · about ${missing} without a tag yet (Refresh, or the training itself, gives them one).` : '.')
-          + '\nThe training uses the tags. The shares above only decide the tag of pictures that have none; Mix picture tags all of them again, in random order.'
-        : 'No picture has a split tag yet: the training gives them one (by the shares above) and keeps it for the next time.';
+    // the split the labelled pictures (and the background ones, when ticked) have now; a picture without a split trains
+    function splitNow() {
+      const a = c.tags || {}, b = bg.checked && background() ? (c.tags_background || {}) : {};
+      const sum = (k) => (a[k] || 0) + (b[k] || 0);
+      return { train: sum('train') + sum('untagged'), valid: sum('valid'), test: sum('test'), untagged: sum('untagged') };
     }
-    async function resetAllTags() {
-      if (!await confirmBox('Reset tags', 'Take the train / valid / test tag off every picture of this workspace? The next training or export tags them again (by the shares in this window, in order).', 'Reset tags', true)) return;
-      resetTags.disabled = true;
-      try {
-        const started = await api(`${base}/train/reset-tags`, 'POST', {});
-        await watchJob('Removing the split tags', started);
-        const fresh = await api(`${base}/train?polygon=${ed.polygon() ? 1 : 0}`);
-        Object.assign(info, fresh); Object.assign(c, fresh.counts);
-        if (ed.refreshTags) ed.refreshTags();
-      } catch (err) { toast(err.message); }
-      resetTags.disabled = false;
-      drawData();
-    }
-    async function mixAllTags() {
-      const g = split.get(), rest = Math.max(0, 100 - g.train - g.valid), use = bg.checked && !!background();
-      if (!await confirmBox('Mix picture', `Mix the pictures and tag them again: ${g.train}% train, ${g.valid}% valid, ${rest}% test?\n\nThe tags they have now are replaced. (Tags you set by hand in the editor are replaced too.)`, 'Mix and tag', true)) return;
-      mixTags.disabled = true;
-      try {
-        const started = await api(`${base}/train/mix-tags`, 'POST', { valid_pct: g.valid, test_pct: rest, background: use });
-        await watchJob('Mixing and tagging the pictures', started);
-        const fresh = await api(`${base}/train?polygon=${ed.polygon() ? 1 : 0}`);
-        Object.assign(info, fresh); Object.assign(c, fresh.counts);
-        toast('Mixed and tagged.');
-        if (ed.refreshTags) ed.refreshTags();
-      } catch (err) { toast(err.message); }
-      mixTags.disabled = false;
-      drawData();
+    function openResplit() {
+      const total = c.images || 0, now = splitNow(), seen = now.train + now.valid + now.test || 1;
+      const none = !now.valid && !now.test;               // nothing is split yet (an older workspace): start from the usual 70 / 20 / 10
+      const bar = splitBar({ train: none ? 70 : Math.round(100 * now.train / seen), valid: none ? 20 : Math.round(100 * now.valid / seen), total });
+      const mix = h('input', { type: 'checkbox' });
+      const go = h('button', { class: 'btn primary' }, 'Re-split');
+      const box = h('div', {},
+        h('p', { class: 'muted', style: 'white-space:pre-line' }, `Every picture of this workspace (${total}, labelled or not) gets a new split at the shares below. The split they have now is replaced, also the tags you set by hand.\nIn order, the first pictures train, then valid, then test: the near-duplicate frames of a video stay together. Mix makes it random.`),
+        bar.node, h('label', { class: 'check' }, mix, ' Mix the pictures first (random)'),
+        h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => overlay.remove() }, 'Cancel'), go));
+      const overlay = dialog('Re-split', box, true);
+      go.onclick = async () => {
+        const g = bar.get();
+        go.disabled = true;
+        try {
+          const started = await api(`${base}/train/resplit`, 'POST', { train_pct: g.train, valid_pct: g.valid, mix: mix.checked });
+          overlay.remove();
+          await watchJob('Splitting the pictures', started);
+          const fresh = await api(`${base}/train?polygon=${ed.polygon() ? 1 : 0}`);
+          Object.assign(info, fresh); Object.assign(c, fresh.counts);
+          toast('Split done.');
+          if (ed.refreshTags) ed.refreshTags();
+          drawData();
+        } catch (err) { go.disabled = false; toast(err.message); }
+      };
     }
     async function recount() {
       refresh.disabled = true; refresh.textContent = 'Counting ...';
       try {
-        const g = split.get();
-        const tag = kind === 'yolo' ? { valid_pct: g.valid, test_pct: Math.max(0, 100 - g.train - g.valid), background: bg.checked && !!background() } : undefined;
-        const started = await api(`${base}/train/recount`, 'POST', { tag });
+        const started = await api(`${base}/train/recount`, 'POST', {});
         await watchJob('Counting the pictures', started);
         const fresh = await api(`${base}/train?polygon=${ed.polygon() ? 1 : 0}`);
         Object.assign(info, fresh); Object.assign(c, fresh.counts);
@@ -273,12 +263,11 @@ export async function openTrain(ed) {
 
     async function start(confirm = false) {
       error.hidden = true;
-      const g = split.get();
       const req = resumeOn()
         ? { kind, resume: true, batch: resumeBatch.value, pause_after_hours: resumeHours.value, polygon: ed.polygon(), confirm }
         : kind === 'yolo'
         ? { kind, pause_after_hours: hoursIn.value, base: baseIn.value.trim(), imgsz: sq.value, epochs: epochs.value, batch: batch.value, lr: lr.value, freeze: freeze.value,
-          weight_decay: wd.value, valid_pct: g.valid, test_pct: g.test, background: bg.checked && !!background(),
+          weight_decay: wd.value, background: bg.checked && !!background(),
           'continue': cont.checked && info.has_model, augment: picker ? picker.get() : null, polygon: ed.polygon(), confirm }
         : { kind, detector: detIn.value.trim(), taps: taps.value, height: hh.value, width: ww.value, epochs: epochs.value, batch: batch.value,
           lr: lr.value, val_share: valShare.value, class_weights: cw.checked, hflip: flip.checked, polygon: ed.polygon(), confirm };

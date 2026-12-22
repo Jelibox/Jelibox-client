@@ -32,9 +32,9 @@ class ModeSettingTests(unittest.TestCase):
         app_settings.set("mode", "garbage")                      # a hand-edited file must not break the app
         self.assertEqual(am.get_mode(), am.MODE_YOLO_WORLD)
 
-    def test_there_are_exactly_four_modes_with_titles(self):
+    def test_there_are_exactly_five_modes_with_titles(self):
         ids = [m[0] for m in am.MODES]
-        self.assertEqual(ids, [am.MODE_YOLO_WORLD, am.MODE_LOCATE, am.MODE_HEAD, am.MODE_SAM2])
+        self.assertEqual(ids, [am.MODE_YOLO_WORLD, am.MODE_YOLOE, am.MODE_LOCATE, am.MODE_HEAD, am.MODE_SAM2])
         for mode in ids:
             self.assertTrue(am.title(mode))
         self.assertEqual(am.title("unknown"), am.title(am.DEFAULT_MODE))

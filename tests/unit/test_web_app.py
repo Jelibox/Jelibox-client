@@ -213,11 +213,11 @@ class WorkspaceTests(WebBase):
 
 
 class ModeTests(WebBase):
-    def test_the_four_modes_are_listed_and_the_choice_is_kept(self):
+    def test_the_five_modes_are_listed_and_the_choice_is_kept(self):
         self.signed_in()
         data = self.client.get("/api/mode").json()
         self.assertEqual([m["id"] for m in data["modes"]],
-                         ["yolo_world", "locate_anything", "custom_head", "sam2_dynamic"])
+                         ["yolo_world", "yoloe", "locate_anything", "custom_head", "sam2_dynamic"])
         changed = self.client.put("/api/mode", json={"mode": "sam2_dynamic"}, headers=H)
         self.assertEqual(changed.json()["mode"], "sam2_dynamic")
         self.assertEqual(self.client.get("/api/mode").json()["mode"], "sam2_dynamic")

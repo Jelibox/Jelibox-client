@@ -1,7 +1,8 @@
 """
-The four ways Jelibox can annotate for you, picked on the front menu of the workspace picker.
+The five ways Jelibox can annotate for you, picked on the front menu of the workspace picker.
 
   - YOLO-World       : the original Jelibox - zero-shot text prompts, or the model you trained here
+  - YOLOE            : Ultralytics' YOLOE, text prompts like YOLO-World, newer, and its -seg models also give masks
   - LocateAnything   : nvidia/LocateAnything-3B (HF Transformers), a vision-language model
   - Custom Model     : a frozen YOLO detector (e.g. COCO "person" or "bottle" boxes) plus a head you trained
                        that gives every box your own class (behavior, brand, ...). Called "custom head" in the code.
@@ -19,6 +20,7 @@ MODE_YOLO_WORLD = "yolo_world"
 MODE_LOCATE = "locate_anything"
 MODE_HEAD = "custom_head"
 MODE_SAM2 = "sam2_dynamic"
+MODE_YOLOE = "yoloe"
 
 DEFAULT_MODE = MODE_YOLO_WORLD
 
@@ -27,6 +29,9 @@ MODES = [
     (MODE_YOLO_WORLD, "YOLO-World",
      "The original Jelibox. Describe what to look for in words, or use the model you trained here.",
      "Works out of the box. Light enough for CPU."),
+    (MODE_YOLOE, "YOLOE",
+     "The newer YOLO-World. Describe what to look for in words; it finds the boxes and, in polygon mode, the outlines too.",
+     "Downloads a YOLOE model once (about 30-100 MB) plus its text encoder. Light enough for CPU."),
     (MODE_LOCATE, "LocateAnything",
      "NVIDIA LocateAnything-3B. Labels a whole folder from a list of categories, in English or Chinese.",
      "About 7 GB download on first use. Needs a GPU with 8 GB+ or about 10 GB of free RAM."),
@@ -67,5 +72,7 @@ def provider_for(mode, saved_provider):
         return wcfg.PROVIDER_HEAD
     if mode == MODE_SAM2:
         return wcfg.PROVIDER_SAM2
+    if mode == MODE_YOLOE:
+        return wcfg.PROVIDER_YOLOE
     return saved_provider if saved_provider in (wcfg.PROVIDER_YOLO_WORLD, wcfg.PROVIDER_CUSTOM) \
         else wcfg.PROVIDER_YOLO_WORLD

@@ -6,9 +6,8 @@ Export and training routes of the web API.
   /api/ws/<dataset>/augment/...      the augmentation picker: catalog, tile previews, grid thumbnails, preview picture
   /api/downloads/<token>             a finished export as a file (a folder is zipped first)
   /api/ws/<dataset>/train            GET what the setup shows, POST start
-  /api/ws/<dataset>/train/recount    count the pictures again (a job); {"tag": {...}} also tags the untagged ones
-  /api/ws/<dataset>/train/reset-tags remove every split tag of the workspace (a job)
-  /api/ws/<dataset>/train/mix-tags   mix the pictures and tag them again at the shares {valid_pct, test_pct, background} (a job)
+  /api/ws/<dataset>/train/recount    count the pictures again (a job)
+  /api/ws/<dataset>/train/resplit    tag EVERY picture again at the shares {train_pct, valid_pct, mix} (a job)
   /api/ws/<dataset>/train/checkpoint GET the checkpoint of the full training as a .zip (a model folder, see model_bundle.py)
   /api/train                         the training that runs now, or the last one; .../pause .../finish-early .../stop .../dismiss
 """
@@ -122,52 +121,31 @@ def routes(guard, jobs, base_dir, downloads, trainer):
         return await call(request, work)
 
     async def recount(request):
-        data = await body_of(request)
-        tag = data.get("tag")
-
         def work(ws, user):
-            options = None
-            if isinstance(tag, dict):                         # the Train window's Refresh: tag what has no tag yet
-                options = {"valid_pct": exporting._int(tag.get("valid_pct", 20), "The validation share", 0, 100),
-                           "test_pct": exporting._int(tag.get("test_pct", 0), "The test share", 0, 100),
-                           "shuffle": bool(tag.get("shuffle")), "background": bool(tag.get("background"))}
-            job = jobs.start("count", "Counting the pictures", user["name"],
-                             lambda job: workspace_counts.recount(ws.name, options))
+            job = jobs.start("count", "Counting the pictures", user["name"], lambda job: workspace_counts.recount(ws.name))
             return JSONResponse(job.public(), status_code=202)
         return await call(request, work)
 
-    async def reset_tags(request):
-        def work(ws, user):
-            running = process_guard.running_training(ws.base_dir)
-            if running and running.get("workspace") == ws.name:
-                raise EditError("A training is running in this workspace. Wait until it is done.")
-
-            def run(job):
-                workspace_counts.tags_of(ws.name).clear()
-                return workspace_counts.recount(ws.name)
-            return JSONResponse(jobs.start("count", "Removing the split tags", user["name"], run).public(), status_code=202)
-        return await call(request, work)
-
-    async def mix_tags(request):
+    async def resplit(request):
         data = await body_of(request)
 
         def work(ws, user):
             running = process_guard.running_training(ws.base_dir)
             if running and running.get("workspace") == ws.name:
                 raise EditError("A training is running in this workspace. Wait until it is done.")
+            train = exporting._int(data.get("train_pct", 70), "The training share", 1, 100)
             valid = exporting._int(data.get("valid_pct", 20), "The validation share", 0, 100)
-            test = exporting._int(data.get("test_pct", 0), "The test share", 0, 100)
-            if valid + test > 100:
-                raise EditError("The validation and test shares together are over 100 %.")
-            use_background = bool(data.get("background"))
+            if train + valid > 100:
+                raise EditError("The training and validation shares together are over 100 %.")
+            mix = bool(data.get("mix"))
 
             def run(job):
                 try:
-                    workspace_counts.mix_tags(ws.name, valid, test, use_background)
+                    workspace_counts.resplit(ws.name, train, valid, mix)
                 except ValueError as exc:
                     raise EditError(str(exc))
                 return workspace_counts.recount(ws.name)
-            return JSONResponse(jobs.start("count", "Mixing and tagging the pictures", user["name"], run).public(), status_code=202)
+            return JSONResponse(jobs.start("count", "Splitting the pictures", user["name"], run).public(), status_code=202)
         return await call(request, work)
 
     async def train_state(request):
@@ -202,8 +180,7 @@ def routes(guard, jobs, base_dir, downloads, trainer):
         Route(base + "/augment/sample", sample, methods=["GET", "PUT"]),
         Route(base + "/train", train, methods=["GET", "POST"]),
         Route(base + "/train/recount", recount, methods=["POST"]),
-        Route(base + "/train/reset-tags", reset_tags, methods=["POST"]),
-        Route(base + "/train/mix-tags", mix_tags, methods=["POST"]),
+        Route(base + "/train/resplit", resplit, methods=["POST"]),
         Route(base + "/train/checkpoint", checkpoint),
         Route("/api/downloads/{token}", download),
         Route("/api/train", train_state),

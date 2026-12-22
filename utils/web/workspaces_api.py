@@ -197,6 +197,17 @@ def routes(guard, jobs, uploads, base_dir):
             classes = wm.parse_classes_input("{" + ", ".join(raw) + "}")
         return name, prefix, skip, classes, shrink
 
+    def split_of(raw):
+        """{train, valid, mix} the pictures without a split of their own get (70 / 20 / 10, in order, when nothing is sent)."""
+        raw = raw if isinstance(raw, dict) else {}
+        try:
+            train, valid = int(raw.get("train", 70)), int(raw.get("valid", 20))
+        except (TypeError, ValueError):
+            raise ValueError("The split shares must be whole numbers.")
+        if train < 0 or valid < 0 or train + valid > 100 or train + valid + (100 - train - valid) != 100:
+            raise ValueError("The train and valid shares must be between 0 and 100 together.")
+        return {"train": train, "valid": valid, "mix": bool(raw.get("mix"))}
+
     async def import_start(request):
         user, error = need(request)
         if error:
@@ -204,6 +215,7 @@ def routes(guard, jobs, uploads, base_dir):
         data = await body_of(request)
         try:
             name, prefix, skip, classes, shrink = await run_in_threadpool(checked_import, data, user)
+            split = split_of(data.get("split"))
         except ValueError as exc:
             return fail(str(exc))
         upload_id = str(data.get("upload_id") or "")
@@ -219,7 +231,7 @@ def routes(guard, jobs, uploads, base_dir):
                     job.progress(0, 0, "Starting the import ...")
                     return di.import_dataset(folder, name, prefix=prefix, classes=classes, skip_frames=skip,
                                              progress_cb=lambda done, total, text: job.progress(done, total, text),
-                                             extra_folders=extra, shrink=shrink)
+                                             extra_folders=extra, shrink=shrink, split=split)
             finally:
                 if upload_id:
                     uploads.remove(upload_id)

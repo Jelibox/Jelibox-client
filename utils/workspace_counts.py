@@ -70,32 +70,25 @@ def tags_of(workspace):
     return split_tags.Tags(split_tags.path_for(wm.BASE_DIR, workspace))
 
 
-def give_tags(workspace, valid_pct=20, test_pct=0, shuffle=False, background=False):
-    """Give a tag to every labelled picture of the workspace that has none (and to the background ones when `background`),
-    at the shares of the Train window: by position, or mixed with `shuffle`. Tags that exist are kept."""
-    folders = [wm.instance_path(name) for name in wm.list_workspaces().get(workspace, [])]
-    pairs, empty = head_data.scan_labels(folders, labels_folder(workspace))
-    items = sorted(pairs + empty, key=lambda p: head_data._natural(os.path.basename(p[0]))) if background else pairs
-    if len(items) >= 2:
-        split_tags.tag_untagged(tags_of(workspace), [p[0] for p in items],
-                                split_tags.fractions_to_targets(valid_pct / 100, test_pct / 100),
-                                random.Random(time.time_ns()) if shuffle else None)
+def all_pictures(workspace):
+    """Paths of EVERY picture of the workspace (all its dataset folders), in natural order, labelled or not."""
+    out = []
+    for name in wm.list_workspaces().get(workspace, []):
+        folder = wm.instance_path(name)
+        try:
+            files = sorted((f for f in os.listdir(folder) if f.lower().endswith(head_data.IMAGE_EXTS)), key=split_tags.natural_key)
+        except OSError:
+            continue
+        out.extend(os.path.join(folder, f) for f in files)
+    return out
 
 
-def mix_tags(workspace, valid_pct=20, test_pct=0, background=False):
-    """Mix the pictures, then give every labelled picture (and the background ones when `background`) a NEW tag at the
-    shares of the Train window. Tags that were there are replaced; pictures that are not part of the training keep theirs."""
-    folders = [wm.instance_path(name) for name in wm.list_workspaces().get(workspace, [])]
-    pairs, empty = head_data.scan_labels(folders, labels_folder(workspace))
-    items = pairs + empty if background else pairs
-    if len(items) < 2:
-        raise ValueError("Need at least 2 labelled pictures to mix and tag.")
-    store = tags_of(workspace)
-    names = [p[0] for p in items]
-    store.update({split_tags.key(n): None for n in names})             # everything of the training is untagged again ...
-    split_tags.tag_untagged(store, names, split_tags.fractions_to_targets(valid_pct / 100, test_pct / 100),
-                            random.Random(time.time_ns()))             # ... and mixed before it gets its tag
-    return split_tags.count(store.get()[split_tags.key(n)] for n in names)
+def resplit(workspace, train_pct=70, valid_pct=20, mix=False):
+    """Re-split the workspace: every picture gets a new tag at the shares, in order or mixed. The old tags are replaced."""
+    names = all_pictures(workspace)
+    if len(names) < 3:
+        raise ValueError("Need at least 3 pictures to split into train, valid and test.")
+    return split_tags.resplit(tags_of(workspace), names, train_pct, valid_pct, mix, random.Random(time.time_ns()))
 
 
 def get(workspace):
@@ -113,10 +106,8 @@ def get_or_empty(workspace):
     return get(workspace) or dict(EMPTY)
 
 
-def recount(workspace, tag=None):
-    """Count a workspace again; `tag` (a dict for give_tags) also gives a tag to the pictures that have none."""
-    if tag:
-        give_tags(workspace, **tag)
+def recount(workspace):
+    """Count a workspace again (nothing is tagged here)."""
     stats = compute(workspace)
     with _lock:
         data = _read()

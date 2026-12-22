@@ -144,21 +144,47 @@ class GivingTagsTests(unittest.TestCase):
         self.assertEqual(sorted(train + valid + test), sorted(names))
         self.assertEqual(st.partition(names, lambda n: n, s, 20, 70), (train, valid, test), "tagged: other shares change nothing")
 
+    def test_a_training_split_follows_the_tags_and_an_untagged_picture_trains(self):
+        s = store()
+        pairs = [(f"/i/{n}.jpg", f"/l/{n}.txt") for n in "abcdef"]
+        s.update({"a": "valid", "b": "test"})
+        train, val, test = st.split_pairs(pairs, s)
+        self.assertEqual(([p[0][3] for p in train], [p[0][3] for p in val], [p[0][3] for p in test]), (list("cdef"), ["a"], ["b"]))
+        self.assertEqual(s.get(), {"a": "valid", "b": "test"}, "nothing is tagged by a training")
+
     def test_a_training_split_needs_a_picture_in_train_and_in_valid(self):
         s = store()
         pairs = [(f"/i/{n}.jpg", f"/l/{n}.txt") for n in "abcdef"]
-        train, val, test = st.split_pairs(pairs, s, 0.2, 0.0)
-        self.assertEqual((len(train), len(val), len(test)), (5, 1, 0))
-        s.update({"a": "train", "b": "train", "c": "train", "d": "train", "e": "train", "f": "train"})
+        with self.assertRaises(ValueError) as caught:                      # no tags at all: all of them train
+            st.split_pairs(pairs, s)
+        self.assertIn("Re-split", str(caught.exception))
+        s.update({n: "valid" for n in "abcdef"})
         with self.assertRaises(ValueError) as caught:
-            st.split_pairs(pairs, s, 0.2, 0.0)
-        self.assertIn("valid", str(caught.exception))
-        s.update({"a": "valid", "b": "valid", "c": "valid", "d": "valid", "e": "valid", "f": "valid"})
-        with self.assertRaises(ValueError) as caught:
-            st.split_pairs(pairs, s, 0.2, 0.0)
+            st.split_pairs(pairs, s)
         self.assertIn("train", str(caught.exception))
         with self.assertRaises(ValueError):
-            st.split_pairs(pairs[:1], store(), 0.2, 0.0)
+            st.split_pairs(pairs[:1], store())
+
+    def test_resplit_tags_every_name_in_order_or_mixed_and_replaces_old_tags(self):
+        s = store()
+        names = [f"x{i}.jpg" for i in range(10)]
+        s.update({"x0": "test", "x9": "valid"})
+        out = st.resplit(s, names, 70, 20)
+        self.assertEqual(out, {"train": 7, "valid": 2, "test": 1})
+        tags = s.get()
+        self.assertEqual([tags[f"x{i}"] for i in range(10)], ["train"] * 7 + ["valid"] * 2 + ["test"])
+        a = random.Random(3)
+        st.resplit(s, names, 70, 20, mix=True, rng=a)
+        self.assertEqual(st.count(s.get().values()), {"train": 7, "valid": 2, "test": 1})
+        self.assertNotEqual([s.get()[f"x{i}"] for i in range(10)], ["train"] * 7 + ["valid"] * 2 + ["test"])
+
+    def test_tag_new_keeps_what_came_with_a_tag_and_fills_the_rest_toward_the_shares(self):
+        s = store()
+        names = [f"n{i}" for i in range(10)]
+        s.update({"n0": "test", "n1": "test"})                              # came with its own split
+        out = st.tag_new(s, names, 70, 20)
+        self.assertEqual((s.get()["n0"], s.get()["n1"]), ("test", "test"))
+        self.assertEqual(out, {"train": 6, "valid": 2, "test": 2})          # 7 / 2 / 1 wanted: the two that came as test stay test
 
 
 class ManifestTests(unittest.TestCase):
@@ -285,28 +311,23 @@ class TrainingJobTests(unittest.TestCase):
     def names(self, res, part):
         return sorted(os.listdir(os.path.join(res["scratch"], part, "images")))
 
-    def test_the_tags_decide_the_parts_and_the_first_run_saves_them(self):
+    def test_the_tags_decide_the_parts_and_a_picture_without_a_tag_trains(self):
+        st.Tags(self.splits).update({"p00": "valid", "p01": "valid", "p02": "valid"})
         res = yj.prepare(self.job)
         self.assertEqual((res["n_train"], res["n_val"], res["n_test"]), (9, 3, 0))
-        first = (self.names(res, "train"), self.names(res, "val"))
-        tags = st.Tags(self.splits).get()
-        self.assertEqual(len(tags), 12)
-        again = yj.prepare({**self.job, "val_fraction": 0.5, "shuffle": True, "split_seed": 5})        # other shares: nothing moves
-        self.assertEqual((self.names(again, "train"), self.names(again, "val")), first)
+        self.assertEqual(sorted(st.Tags(self.splits).get()), ["p00", "p01", "p02"], "the training tags nothing")
+        self.assertEqual(self.names(res, "val"), ["p00.png", "p01.png", "p02.png"])
 
-    def test_a_picture_tagged_test_makes_a_test_part_even_when_no_share_was_asked(self):
+    def test_a_workspace_without_any_split_asks_for_a_re_split(self):
+        with self.assertRaises(ValueError) as caught:
+            yj.prepare(self.job)
+        self.assertIn("Re-split", str(caught.exception))
+
+    def test_a_picture_tagged_test_makes_a_test_part(self):
         st.Tags(self.splits).update({"p00": "test", "p01": "valid"})
         res = yj.prepare(self.job)
         self.assertEqual(self.names(res, "test"), ["p00.png"])
         self.assertIn("p01.png", self.names(res, "val"))
-
-    def test_the_mix_choice_only_decides_the_pictures_that_have_no_tag(self):
-        st.Tags(self.splits).update({f"p{i:02d}": "train" for i in range(8)} | {"p08": "valid"})
-        res = yj.prepare({**self.job, "shuffle": True, "split_seed": 3})
-        tags = st.Tags(self.splits).get()
-        self.assertTrue(all(tags[f"p{i:02d}"] == "train" for i in range(8)))
-        self.assertEqual(tags["p08"], "valid")
-        self.assertEqual(sum(res[k] for k in ("n_train", "n_val", "n_test")), 12)
 
     def test_a_job_without_a_splits_file_is_split_as_before(self):
         job = {k: v for k, v in self.job.items() if k != "splits_file"}

@@ -27,6 +27,10 @@ Layout:
           "detector_classes": [0],         # detector class ids whose boxes the head relabels
           "class_map": {"sleeping": "rider"}
         },
+        "yoloe": {                         # Ultralytics YOLOE: text prompts like YOLO-World, plus masks
+          "model": "yoloe-11s-seg",        # one of YOLOE_MODELS
+          "target_classes": [{"prompt": "white horse", "map_to": "horse"}]
+        },
         "sam2_dynamic": {                  # SAM 2 that learns from annotated images (see SAM2_DEFAULTS)
           "model": "sam2.1_b.pt", "imgsz": 1024, "max_references": 6, "min_score": 0.05
         },
@@ -54,7 +58,8 @@ PROVIDER_CUSTOM = "custom_model"
 PROVIDER_LOCATE = "locate_anything"
 PROVIDER_HEAD = "custom_head"
 PROVIDER_SAM2 = "sam2_dynamic"
-PROVIDERS = (PROVIDER_YOLO_WORLD, PROVIDER_CUSTOM, PROVIDER_LOCATE, PROVIDER_HEAD, PROVIDER_SAM2)
+PROVIDER_YOLOE = "yoloe"
+PROVIDERS = (PROVIDER_YOLO_WORLD, PROVIDER_CUSTOM, PROVIDER_LOCATE, PROVIDER_HEAD, PROVIDER_SAM2, PROVIDER_YOLOE)
 
 YOLO_WORLD_MODELS = [
     "yolov8s-world", "yolov8s-worldv2",
@@ -62,6 +67,8 @@ YOLO_WORLD_MODELS = [
     "yolov8l-world", "yolov8l-worldv2",
     "yolov8x-world", "yolov8x-worldv2",
 ]
+
+YOLOE_MODELS = ["yoloe-11s-seg", "yoloe-11m-seg", "yoloe-11l-seg"]          # Ultralytics YOLOE, text prompts, boxes + masks
 
 LOCATE_GENERATION_MODES = ["hybrid", "fast", "slow"]
 LOCATE_DEVICES = ["auto", "cuda", "cpu"]
@@ -107,6 +114,10 @@ DEFAULT_ASSISTANT = {
     "confidence": 0.3,
     "yolo_world": {
         "model": YOLO_WORLD_MODELS[0],
+        "target_classes": [],
+    },
+    "yoloe": {
+        "model": YOLOE_MODELS[0],
         "target_classes": [],
     },
     "locate_anything": copy.deepcopy(LOCATE_DEFAULTS),
@@ -229,6 +240,11 @@ def _normalize(data):
             if raw_yw.get("model") in YOLO_WORLD_MODELS:
                 assistant["yolo_world"]["model"] = raw_yw["model"]
             assistant["yolo_world"]["target_classes"] = _clean_targets(raw_yw.get("target_classes"))
+        raw_ye = raw_assistant.get("yoloe")
+        if isinstance(raw_ye, dict):
+            if raw_ye.get("model") in YOLOE_MODELS:
+                assistant["yoloe"]["model"] = raw_ye["model"]
+            assistant["yoloe"]["target_classes"] = _clean_targets(raw_ye.get("target_classes"))
 
     classes = data.get("classes")
     classes = [c for c in classes if isinstance(c, str)] if isinstance(classes, list) else []
@@ -295,7 +311,7 @@ def set_classes(workspace_name, classes):
     data["classes"] = list(classes)
     assistant = data["label_assistant"]
     removed = []
-    for holder in (assistant["yolo_world"], assistant["locate_anything"]):
+    for holder in (assistant["yolo_world"], assistant["yoloe"], assistant["locate_anything"]):
         removed += [t["prompt"] for t in holder["target_classes"] if t["map_to"] not in data["classes"]]
         holder["target_classes"] = [t for t in holder["target_classes"] if t["map_to"] in data["classes"]]
     for holder in (assistant["custom_model"], assistant["custom_head"]):

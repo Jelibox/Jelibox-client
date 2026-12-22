@@ -217,12 +217,16 @@ def routes(guard, jobs, base_dir, tokens):
             runs = AgentRuns(ws)
             if runs.meta(run).get("finished"):
                 raise EditError("This run is finished. Start a new one.")
-            ctx = assistant.Ctx(ws, mode=assistant_modes.MODE_YOLO_WORLD if data.get("prompts") else None)
+            # prompts go to YOLOE when that is the mode chosen on the front menu, else to YOLO-World
+            newer = bool(data.get("prompts")) and assistant_modes.get_mode() == assistant_modes.MODE_YOLOE
+            ctx = assistant.Ctx(ws, mode=assistant_modes.MODE_YOLOE if newer
+                                else assistant_modes.MODE_YOLO_WORLD if data.get("prompts") else None)
+            block = "yoloe" if ctx.provider == wcfg.PROVIDER_YOLOE else "yolo_world"
             if data.get("prompts"):
                 rows = [{"prompt": p.get("prompt"), "map_to": p.get("class")}
                         for p in data["prompts"] if isinstance(p, dict)]
-                ctx.cfg["yolo_world"]["target_classes"] = assistant._targets(rows, ctx.classes)
-                ctx.provider = wcfg.PROVIDER_YOLO_WORLD
+                ctx.cfg[block]["target_classes"] = assistant._targets(rows, ctx.classes)
+                ctx.provider = wcfg.PROVIDER_YOLOE if newer else wcfg.PROVIDER_YOLO_WORLD
             if data.get("confidence") is not None:
                 ctx.cfg["confidence"] = assistant._conf(data["confidence"], ctx.cfg["confidence"])
             pending = assistant.needs_download(ctx)
@@ -248,7 +252,7 @@ def routes(guard, jobs, base_dir, tokens):
             if data.get("limit"):
                 names = names[:_int(data["limit"], len(names), 1)]
             polygon = bool(data.get("polygon"))
-            label = ", ".join(t["prompt"] for t in ctx.cfg["yolo_world"]["target_classes"]) if data.get("prompts") else ctx.provider
+            label = ", ".join(t["prompt"] for t in ctx.cfg[block]["target_classes"]) if data.get("prompts") else ctx.provider
             assistant.acquire(user["name"], "Auto-annotate (agent)")
 
             def job_fn(job):

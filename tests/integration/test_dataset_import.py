@@ -151,6 +151,32 @@ class SplitTagTests(Base):
         self.assertEqual(sorted(tags), [f"n-{i}" for i in range(1, 7)])
         self.assertEqual(sorted(tags.values()), ["test", "train", "train", "train", "valid", "valid"])
 
+    def test_a_split_asked_for_gives_every_picture_a_tag_in_order(self):
+        make_images(self.src, count=10, size=SIZE)
+        ws = self.workspace("tagsplit")
+        result = di.import_dataset(self.src, ws, split={"train": 70, "valid": 20, "mix": False})
+        tags = self.tags(ws)
+        self.assertEqual(len(tags), 10)
+        self.assertEqual(result["split_tags"], {"train": 7, "valid": 2, "test": 1})
+        order = sorted(tags, key=split_tags.natural_key)
+        self.assertEqual([tags[n] for n in order], ["train"] * 7 + ["valid"] * 2 + ["test"])
+
+    def test_a_split_asked_for_can_be_mixed(self):
+        make_images(self.src, count=30, size=SIZE)
+        ws = self.workspace("tagmixed")
+        di.import_dataset(self.src, ws, split={"train": 70, "valid": 20, "mix": True})
+        tags = self.tags(ws)
+        order = sorted(tags, key=split_tags.natural_key)
+        self.assertEqual(split_tags.count(tags.values()), {"train": 21, "valid": 6, "test": 3})
+        self.assertNotEqual([tags[n] for n in order], ["train"] * 21 + ["valid"] * 6 + ["test"] * 3)
+
+    def test_pictures_that_come_with_a_split_keep_it_and_the_rest_fill_the_shares(self):
+        made = self.split_folders()                                   # 3 train, 2 valid, 1 test, from the folder names
+        ws = self.workspace("tagkeep")
+        result = di.import_dataset(self.src, ws, split={"train": 50, "valid": 50, "mix": False})
+        self.assertEqual(self.tags(ws), made)                         # all six came with one: nothing is moved
+        self.assertEqual(result["split_tags"], {"train": 3, "valid": 2, "test": 1})
+
     def test_images_without_any_hint_get_no_tags(self):
         make_images(self.src, count=3, size=SIZE)
         ws = self.workspace("tagnone")

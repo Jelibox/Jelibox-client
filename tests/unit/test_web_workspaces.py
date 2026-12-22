@@ -65,6 +65,28 @@ class FlowBase(WebBase):
         return upload_id
 
 
+class ImportSplitTests(FlowBase):
+    def tags(self, name):
+        from utils import split_tags
+        return split_tags.Tags(os.path.join(self.tmp, "YOLOdataset", name, "splits.json")).get()
+
+    def test_every_picture_gets_a_split_even_when_the_page_sends_none(self):
+        job = self.finish(self.post("/api/import", {"name": "plain", "folder": self.source()}))
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual(len(self.tags("plain")), 3)                         # the default: 70 / 20 / 10 in order
+        self.assertEqual(job["result"]["split_tags"], {"train": 2, "valid": 1, "test": 0})
+
+    def test_the_shares_of_the_dialog_are_used(self):
+        job = self.finish(self.post("/api/import", {"name": "shares", "folder": self.source(), "split": {"train": 34, "valid": 33, "mix": False}}))
+        self.assertEqual(job["result"]["split_tags"], {"train": 1, "valid": 1, "test": 1})
+
+    def test_wrong_shares_are_refused_before_anything_is_added(self):
+        for split in ({"train": 80, "valid": 40}, {"train": "many"}, {"train": -5}):
+            res = self.post("/api/import", {"name": "bad", "folder": self.source(), "split": split})
+            self.assertEqual(res.status_code, 400, split)
+        self.assertEqual(self.client.get("/api/workspaces").json()["workspaces"], [])
+
+
 class FolderBrowserTests(FlowBase):
     def test_lists_folders_with_their_parent(self):
         for name in ("beta", "Alpha", ".hidden"):

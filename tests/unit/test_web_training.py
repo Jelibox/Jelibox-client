@@ -133,8 +133,7 @@ class ValidationTests(TrainBase):
     def test_every_number_is_checked_before_a_process_starts(self):
         cases = [({"epochs": 0}, "Epochs"), ({"epochs": 5000}, "Epochs"), ({"batch": 0}, "Batch"), ({"lr": 5}, "Learning rate"),
                  ({"lr": "fast"}, "Learning rate"), ({"imgsz": 100}, "multiple of 32"), ({"imgsz": 10}, "image size"),
-                 ({"freeze": 500}, "Freeze"), ({"weight_decay": 3}, "Weight decay"), ({"valid_pct": 0}, "validation part"),
-                 ({"valid_pct": 60, "test_pct": 40}, "training part"), ({"base": ""}, "base model"),
+                 ({"freeze": 500}, "Freeze"), ({"weight_decay": 3}, "Weight decay"),                  ({"base": ""}, "base model"),
                  ({"base": os.path.join(self.tmp, "no.pt")}, "not found"), ({"kind": "other"}, "training type")]
         for change, word in cases:
             res = self.post(self.url, self.yolo(**change))

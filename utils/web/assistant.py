@@ -26,6 +26,8 @@ from ..detector_classes import COCO_NAMES, parse_class_ids
 from .editing import EditError
 
 YOLO_WORLD_DIR_NAME = os.path.join("models", "_yolo_world")
+YOLOE_DIR_NAME = os.path.join("models", "_yoloe")
+YOLOE_ENCODER = "mobileclip_blt.ts"          # the text encoder of the 11-series YOLOE models (about 600 MB)
 
 # ------------------------------------------------------------------ one model job at a time
 _busy = threading.Lock()
@@ -94,6 +96,12 @@ class Ctx:
     def world_weights(self):
         return os.path.join(self.base_dir, YOLO_WORLD_DIR_NAME, self.cfg["yolo_world"]["model"] + ".pt")
 
+    def yoloe_weights(self):
+        return os.path.join(self.base_dir, YOLOE_DIR_NAME, self.cfg["yoloe"]["model"] + ".pt")
+
+    def yoloe_encoder(self):
+        return os.path.join(self.base_dir, YOLOE_DIR_NAME, YOLOE_ENCODER)
+
 
 def needs_download(ctx):
     """None, or {"title", "message"} for what would leave the machine, to ask before it happens."""
@@ -105,6 +113,17 @@ def needs_download(ctx):
                            f"Jelibox will download it once from github.com (Ultralytics' model files) into\n"
                            f"{os.path.dirname(ctx.world_weights())}\n\n"
                            f"The CLIP text model it needs may be fetched too, if it is missing.\n\nDownload now?"}
+    if ctx.provider == wcfg.PROVIDER_YOLOE:
+        missing = [what for what, path in ((f"the YOLOE model {ctx.cfg['yoloe']['model']} (30-100 MB)", ctx.yoloe_weights()),
+                                           ("its text encoder MobileCLIP (about 600 MB)", ctx.yoloe_encoder()))
+                   if not os.path.isfile(path)]
+        if not missing:
+            return None
+        return {"title": "YOLOE - first use",
+                "message": f"Not on the server yet: {' and '.join(missing)}.\n\n"
+                           f"Jelibox will download it once from github.com (Ultralytics' model files) into\n"
+                           f"{os.path.dirname(ctx.yoloe_weights())}\n\n"
+                           f"On a slow connection this takes a while (600 MB at 1 MB/s is about 10 minutes).\n\nDownload now?"}
     if ctx.provider == wcfg.PROVIDER_LOCATE:
         from .. import locate_anything as la
         problem = la.check_requirements()
@@ -173,6 +192,41 @@ def _world_model(ctx, prompts, status):
     return _world_cache[key]
 
 
+_yoloe_cache = {}              # (model name, prompts) -> loaded YOLOE model: one is kept in memory
+
+
+def _yoloe_model(ctx, prompts, status):
+    from ultralytics import YOLOE
+    name = ctx.cfg["yoloe"]["model"]
+    key = (name, tuple(prompts))
+    if key not in _yoloe_cache:
+        _yoloe_cache.clear()
+        os.makedirs(os.path.dirname(ctx.yoloe_weights()), exist_ok=True)
+        if status:
+            status("Downloading YOLOE (first use) ..." if not os.path.isfile(ctx.yoloe_weights()) else "Loading YOLOE ...")
+        model = YOLOE(ctx.yoloe_weights())
+        if status:
+            status("Downloading the YOLOE text encoder (first use, about 600 MB) ..." if not os.path.isfile(ctx.yoloe_encoder())
+                   else "Preparing the text prompts ...")
+        model.set_classes(prompts, _yoloe_text_pe(ctx, model, prompts))
+        _yoloe_cache[key] = model
+    return _yoloe_cache[key]
+
+
+def _yoloe_text_pe(ctx, model, prompts):
+    """Text embeddings with the encoder kept in models/_yoloe (Ultralytics alone looks in the working folder)."""
+    if getattr(model.model, "text_model", None) not in (None, "mobileclip:blt"):
+        return model.get_text_pe(prompts)                        # another encoder: Ultralytics fetches it itself
+    from ultralytics.nn.text_model import MobileCLIPTS
+    from ultralytics.utils.downloads import attempt_download_asset
+    attempt_download_asset(ctx.yoloe_encoder())                   # a known asset name: saved at exactly this path
+    model.model.clip_model = MobileCLIPTS(next(model.model.parameters()).device, weight=ctx.yoloe_encoder())
+    try:
+        return model.model.get_text_pe(prompts, cache_clip_model=True)
+    finally:
+        del model.model.clip_model                                # the encoder is only needed once per prompt list
+
+
 def build_predictor(ctx, status=None, conf=None, exclude=None, polygon=False):
     """predict(bgr) -> (predictions, is_polygon) for the mode's provider. Raises AssistantError."""
     cfg = ctx.cfg
@@ -189,7 +243,19 @@ def build_predictor(ctx, status=None, conf=None, exclude=None, polygon=False):
     except Exception as exc:
         raise AssistantError(f"ultralytics is not installed ({exc}).") from exc
 
-    if ctx.provider == wcfg.PROVIDER_CUSTOM:
+    keep_masks = True
+    if ctx.provider == wcfg.PROVIDER_YOLOE:
+        keep_masks = polygon                                     # box mode: the boxes of the model, not the box of each mask
+        targets = [t for t in cfg["yoloe"]["target_classes"] if t["prompt"].strip() and t["map_to"]]
+        if not targets:
+            raise AssistantError("YOLOE can't work without a target class. "
+                                 "Open Label Assistant and add at least one target class.")
+        try:
+            model = _yoloe_model(ctx, [t["prompt"].strip() for t in targets], status)
+        except Exception as exc:
+            raise AssistantError(f"YOLOE could not be loaded:\n{exc}") from exc
+        class_name_for = lambda idx: targets[idx]["map_to"]
+    elif ctx.provider == wcfg.PROVIDER_CUSTOM:
         chosen = cfg["custom_model"]
         file = ctx.custom_model_file()
         if not file:
@@ -220,6 +286,9 @@ def build_predictor(ctx, status=None, conf=None, exclude=None, polygon=False):
         import torch
         with torch.no_grad():
             results = model.predict(bgr, conf=conf, iou=0.3, verbose=False)
+        if not keep_masks:
+            for r in results:
+                r.masks = None
         return collect(results, class_name_for)
 
     return predict
@@ -317,11 +386,11 @@ def settings_payload(ws):
     cfg = ctx.cfg
     out = {
         "mode": ctx.mode, "title": assistant_modes.title(ctx.mode), "provider": ctx.provider, "classes": ctx.classes,
-        "confidence": cfg["confidence"], "yolo_world": cfg["yolo_world"], "custom_model": cfg["custom_model"],
+        "confidence": cfg["confidence"], "yolo_world": cfg["yolo_world"], "yoloe": cfg["yoloe"], "custom_model": cfg["custom_model"],
         "locate_anything": cfg["locate_anything"], "custom_head": cfg["custom_head"], "sam2_dynamic": cfg["sam2_dynamic"],
         "batch": cfg["batch"],
         "options": {
-            "yolo_world_models": wcfg.YOLO_WORLD_MODELS, "locate_modes": wcfg.LOCATE_GENERATION_MODES,
+            "yolo_world_models": wcfg.YOLO_WORLD_MODELS, "yoloe_models": wcfg.YOLOE_MODELS, "locate_modes": wcfg.LOCATE_GENERATION_MODES,
             "locate_devices": wcfg.LOCATE_DEVICES, "sam2_sizes": wcfg.SAM2_IMAGE_SIZES,
             "sam2_models": [{"id": m, "size": sd.MODEL_INFO[m][0], "note": sd.MODEL_INFO[m][1]} for m in sd.MODELS],
             "coco_names": COCO_NAMES,
@@ -412,6 +481,17 @@ def save_settings(ws, data):
         cfg["confidence"] = _conf(data.get("confidence"), cfg["confidence"])
         cfg["yolo_world"]["model"] = model
         cfg["yolo_world"]["target_classes"] = targets
+    elif section == "yoloe":
+        model = data.get("model")
+        if model not in wcfg.YOLOE_MODELS:
+            raise EditError("Unknown YOLOE model.")
+        targets = _targets(data.get("targets"), classes)
+        if not targets:
+            warnings.append("YOLOE can't work without a target class: G will not annotate anything until you add one.")
+        cfg["confidence"] = _conf(data.get("confidence"), cfg["confidence"])
+        cfg["yoloe"]["model"] = model
+        cfg["yoloe"]["target_classes"] = targets
+        cfg["provider"] = wcfg.PROVIDER_YOLOE
     elif section == "locate":
         targets = _targets(data.get("targets"), classes)
         if not targets:

@@ -28,6 +28,7 @@ must be usable from the workspace picker before any workspace is open.
 
 import os
 import json
+import time
 import shutil
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
@@ -873,7 +874,7 @@ def _drop_unknown(boxes, polygons, fixed, skipped):
 # ============================================================
 
 def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None, classes=None,
-                   skip_frames=DEFAULT_SKIP_FRAMES, extra_folders=(), shrink=None):
+                   skip_frames=DEFAULT_SKIP_FRAMES, extra_folders=(), shrink=None, split=None):
     """
     Import an external folder (any layout, searched recursively) as a new
     datasetsInput/<workspace>-<N> instance, converting whichever single
@@ -1036,8 +1037,15 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
         workspace_config.set_classes(workspace_name, class_order)
 
     brought = {rename_map.get(b, b): t for b, t in split_tags_of(scan).items()}
+    store = split_tags.Tags(split_tags.path_for(BASE_DIR, workspace_name))
     if brought:                                               # the pictures keep the part they had (train / valid / test)
-        split_tags.Tags(split_tags.path_for(BASE_DIR, workspace_name)).update(brought)
+        store.update(brought)
+    tagged = None
+    if split:                                                 # the others get theirs now: every picture has a split from the start
+        import random
+        new = sorted((f for f in os.listdir(dest_images) if f.lower().endswith(IMAGE_EXTENSIONS)), key=split_tags.natural_key)
+        tagged = split_tags.tag_new(store, new, split.get("train", 70), split.get("valid", 20), bool(split.get("mix")),
+                                    random.Random(time.time_ns()))
 
     format_labels = {"voc": "Pascal VOC", "yolo": "YOLO", "coco": "COCO", None: None}
     return {
@@ -1053,6 +1061,7 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
         "skipped": skipped,
         "duplicates": scan["duplicates"],
         "model": install_model_folder(scan, workspace_name),
-        "split_tags": split_tags.count(brought.values()) if brought else None,
+        "split_tags": tagged if tagged is not None else (split_tags.count(brought.values()) if brought else None),
+        "split_from_folder": split_tags.count(brought.values()) if brought else None,
         "shrink": {**shrink, "resized": len(scales), "from_bytes": sum(s[0] for s in sizes), "to_bytes": sum(s[1] for s in sizes)} if shrink else None,
     }

@@ -5,6 +5,7 @@ const state = { user: null, workspaces: [], selected: null, open: new Set(), mod
 
 import { h, api, toast, dialog, theme, setTheme, whenSignedOut, watchJob, pickServer } from './ui.js';
 import { openEditor } from './editor.js';
+import { splitBar } from './export.js';
 import { openAnalyze } from './analyze.js';
 import { claudeSettings } from './chat.js';
 import { monitorPanel } from './sysmon.js';
@@ -21,7 +22,7 @@ function toggleTheme() {
 function authShell(form) {
   const ghost = (cls, text) => h('div', { class: 'ghost-box ' + cls }, h('span', {}, text));
   const points = ['Boxes and polygons in a fast, keyboard-friendly editor',
-    'Label Assistant: YOLO-World, SAM 2, LocateAnything or your own model',
+    'Label Assistant: YOLO-World, YOLOE, SAM 2, LocateAnything or your own model',
     'Train, analyze and export, straight to your device'];
   return h('div', { class: 'auth' },
     h('aside', { class: 'auth-art' },
@@ -105,7 +106,7 @@ async function signOut() {
 function modeTitle() { const m = state.modes.find((x) => x.id === state.mode); return m ? m.title : ''; }
 
 function chooseMode() {
-  const box = h('div', {});
+  const box = h('div', { class: 'modes' });                 // the window keeps its size: more modes than fit scroll
   const overlay = dialog('Choose the Label Assistant mode', box);
   for (const m of state.modes) {
     box.append(h('button', {
@@ -257,6 +258,14 @@ function addWorkspace(existing) {
     h('label', { class: 'check' }, shrinkOn, ' Reduce picture size (saves disk space)'),
     h('div', { class: 'row', style: 'margin-top:4px;align-items:center' }, 'Longest side', shrinkSide, 'JPEG quality', shrinkQuality),
     h('p', { class: 'muted', style: 'font-size:12px' }, 'The pictures are saved smaller while they are added; the boxes and polygons are scaled with them. Your original files are not changed. The longest side only shrinks pictures that are bigger than it.'));
+  // every picture gets a split (train / valid / test) when it comes in; one that arrives with its own keeps it
+  const importSplit = splitBar({ train: 70, valid: 20 });
+  const importMix = h('input', { type: 'checkbox' });
+  const splitBox = h('div', {},
+    h('label', {}, 'Split (train / valid / test)'),
+    importSplit.node,
+    h('label', { class: 'check' }, importMix, ' Mix the pictures before splitting (random)'),
+    h('p', { class: 'muted', style: 'font-size:12px' }, 'Every picture gets its part now, so every training and export of this workspace uses the same split. In order, the first pictures train, then valid, then test (the frames of a video stay together). Pictures that arrive with a split of their own (a Jelibox export, or train / valid / test folders) keep it. You can change it later with Re-split in the Train window.'));
   const folderInput = h('input', { type: 'file', webkitdirectory: true, multiple: true, hidden: true });
   const filesInput = h('input', { type: 'file', multiple: true, hidden: true, accept: '.zip,.rar,.7z,.001,image/*,video/*,.xml,.txt,.json,.yaml,.yml' });
   const create = h('button', { class: 'btn primary', disabled: true }, 'Create');
@@ -323,6 +332,7 @@ function addWorkspace(existing) {
       classBox.hidden = !!sc.locked_classes;
       if (!sc.locked_classes && found.length && !sc.yolo_unnamed && !classes.value.trim()) classes.value = found.join(', ');
       videoBox.hidden = !sc.videos;
+      importSplit.setTotal(sc.images || 0);
       frameNote();
       create.disabled = false;
     } catch (err) { say(err.message, 'error'); }
@@ -362,6 +372,7 @@ function addWorkspace(existing) {
       skip_frames: parseInt(skip.value, 10) || 0,
       shrink: shrinkOn.checked ? { max_side: parseInt(shrinkSide.value, 10) || 0, quality: parseInt(shrinkQuality.value, 10) || 85 } : undefined,
       classes: classes.value.split(',').map((c) => c.trim()).filter(Boolean),
+      split: { train: importSplit.get().train, valid: importSplit.get().valid, mix: importMix.checked },
     };
     try {
       if (reading) { const id = reading; reading = null; await api(`jobs/${id}/cancel`, 'POST', {}).catch(() => {}); }
@@ -373,7 +384,7 @@ function addWorkspace(existing) {
         const r = job.result;
         toast((r.instance_name ? `Added ${r.image_count} picture(s) to ${r.instance_name}` + (r.annotated_count ? `, ${r.annotated_count} annotated` : '') + '.' : '')
           + (r.shrink ? ` Pictures ${mb(r.shrink.from_bytes)} → ${mb(r.shrink.to_bytes)}.` : '')
-          + (r.split_tags ? ` Split tags: ${r.split_tags.train} train, ${r.split_tags.valid} valid, ${r.split_tags.test} test.` : '')
+          + (r.split_tags ? ` Split: ${r.split_tags.train} train, ${r.split_tags.valid} valid, ${r.split_tags.test} test.` : '')
           + (r.model ? `${r.instance_name ? ' ' : ''}Saved training run installed (epoch ${r.model.epoch} of ${r.model.epochs}): open Train to resume.` : ''));
       }
       await reloadWorkspaces();
@@ -393,7 +404,7 @@ function addWorkspace(existing) {
       h('button', { class: 'btn', onclick: () => filesInput.click() }, 'Upload files or an archive (.zip .rar .7z)'),
       h('button', { class: 'btn', onclick: chooseServer }, 'Folder on the server')),
     h('p', { class: 'muted', style: 'font-size:12px' }, 'Upload sends the pictures from this device to the server. "Folder on the server" reads a folder that is already on the computer running Jelibox. Pascal VOC, YOLO and COCO are detected by themselves.'),
-    folderInput, filesInput, status, bar, classBox, videoBox, shrinkBox,
+    folderInput, filesInput, status, bar, classBox, videoBox, shrinkBox, splitBox,
     h('label', {}, 'File name prefix'), prefix);
   overlay = dialog(existing ? `Add a dataset to "${existing}"` : 'Add Workspace', body, true);
   overlay.firstChild.append(h('div', { class: 'row' },

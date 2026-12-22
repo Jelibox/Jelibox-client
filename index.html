@@ -207,12 +207,13 @@
         </div>
 
         <section class="section shell" id="modes">
-            <div class="section-head"><span class="eyebrow">Auto-label</span><h2>Four ways to let a model do the boring part.</h2><p class="section-lead">Pick a mode when Jelibox starts and change it any time. Press <b>G</b> for the current image, or label the whole folder in one run.</p></div>
+            <div class="section-head"><span class="eyebrow">Auto-label</span><h2>Five ways to let a model do the boring part.</h2><p class="section-lead">Pick a mode when Jelibox starts and change it any time. Press <b>G</b> for the current image, or label the whole folder in one run.</p></div>
             <div class="mode-grid">
                 <article class="mode"><span class="mode-num">1</span><h3>YOLO-World</h3><p>Describe it in words (&ldquo;white horse&rdquo;) and map each phrase to your classes. Or bring any Ultralytics model of your own.</p><p class="need">Downloads its model once (asks first). Runs on a CPU.</p></article>
-                <article class="mode"><span class="mode-num">2</span><h3>LocateAnything</h3><p>NVIDIA LocateAnything-3B labels a whole folder from a list of categories, in English or Chinese.</p><p class="need">About 7 GB once. GPU with 8 GB+ recommended.</p></article>
-                <article class="mode"><span class="mode-num">3</span><h3>Custom Model</h3><p>Find people or bottles, then a small model you train gives each one <em>your</em> class: sleeping / working, Coca-Cola / Fanta.</p><p class="need">Train once on images you already labeled.</p></article>
-                <article class="mode"><span class="mode-num">4</span><h3>SAM 2 Dynamic</h3><p>No training. Annotate a few images and SAM 2 learns from each one, then finds the same objects in the next, as boxes or polygons.</p><p class="need">One SAM 2 model, 75&ndash;224 MB, downloaded once.</p></article>
+                <article class="mode"><span class="mode-num">2</span><h3>YOLOE</h3><p>The newer YOLO-World: describe what to find in words and map each phrase to your classes. In polygon mode it draws the outline too.</p></article>
+                <article class="mode"><span class="mode-num">3</span><h3>LocateAnything</h3><p>NVIDIA LocateAnything-3B labels a whole folder from a list of categories, in English or Chinese.</p><p class="need">About 7 GB once. GPU with 8 GB+ recommended.</p></article>
+                <article class="mode"><span class="mode-num">4</span><h3>Custom Model</h3><p>Find people or bottles, then a small model you train gives each one <em>your</em> class: sleeping / working, Coca-Cola / Fanta.</p><p class="need">Train once on images you already labeled.</p></article>
+                <article class="mode"><span class="mode-num">5</span><h3>SAM 2 Dynamic</h3><p>No training. Annotate a few images and SAM 2 learns from each one, then finds the same objects in the next, as boxes or polygons.</p><p class="need">One SAM 2 model, 75&ndash;224 MB, downloaded once.</p></article>
             </div>
         </section>
 
@@ -276,7 +277,7 @@
                     <p>Open <code>http://localhost:8420</code> on the server, or <code>http://&lt;server address&gt;:8420</code> from another device. Sign in and start annotating.</p>
                     <ul>
                         <li>Sign in with your own account; the admin adds the others</li>
-                        <li>Annotate, auto-label with all four modes, train, analyze and export, all in the page</li>
+                        <li>Annotate, auto-label with all five modes, train, analyze and export, all in the page</li>
                         <li>Upload a dataset from your laptop, or pick a folder that is already on the server</li>
                         <li>Stream your trained model on an uploaded video or a YouTube link, live in the page</li>
                         <li>Exports are downloaded straight to your device; training goes on if you close the tab</li>
@@ -319,7 +320,7 @@
             <div class="loop">
                 <div class="step"><h3>Import</h3><p>Add a folder of images, with or without existing labels, from any common format.</p></div>
                 <div class="step"><h3>Annotate</h3><p>Draw boxes or polygons on a handful of images with keyboard-first controls.</p></div>
-                <div class="step"><h3>Assist</h3><p>Press <b>G</b> and let YOLO-World, LocateAnything, your own model or SAM 2 label the rest.</p></div>
+                <div class="step"><h3>Assist</h3><p>Press <b>G</b> and let YOLO-World, YOLOE, LocateAnything, your own model or SAM 2 label the rest.</p></div>
                 <div class="step"><h3>Analyze</h3><p>Check class balance and object sizes, and choose a model input size that suits them.</p></div>
                 <div class="step"><h3>Export</h3><p>Ship an augmented dataset in the format your pipeline expects, or train right here.</p></div>
             </div>

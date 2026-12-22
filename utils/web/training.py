@@ -292,12 +292,6 @@ class TrainingManager:
             raise EditError("Weight decay must be a number between 0 and 0.1.")
         if not 0 <= weight_decay <= 0.1:
             raise EditError("Weight decay must be between 0 and 0.1.")
-        valid = exporting._int(req.get("valid_pct"), "The validation share", 0, 100)
-        test = exporting._int(req.get("test_pct", 0), "The test share", 0, 100)
-        if valid < 1:
-            raise EditError("Give the validation part at least 1 %: the training needs pictures to score itself on.")
-        if 100 - valid - test < 1:
-            raise EditError("Give the training part at least 1 %.")
         resume = bool(req.get("continue")) and os.path.isfile(model_path)
         if not resume and os.path.exists(model_path) and not confirmed:
             raise NeedsConfirm("Train custom model", f"This workspace already has a trained model ({MODEL_FILE}).\n\nTrain a new "
@@ -312,8 +306,8 @@ class TrainingManager:
         run_dir = os.path.join(model_folder, "yolo_run")
         job = build_yolo_job(images_folders=folders, labels_folder=ws.labels, classes=ws.classes.get_classes(),
                              init_weights=model_path if resume else base, imgsz=size, epochs=epochs, batch=batch, lr=lr,
-                             freeze=freeze, weight_decay=weight_decay, val_fraction=valid / 100, test_fraction=test / 100,
-                             shuffle=bool(req.get("shuffle")), split_seed=int(time.time()),
+                             freeze=freeze, weight_decay=weight_decay, val_fraction=0.2, test_fraction=0.0,
+                             shuffle=False, split_seed=None,
                              background=bool(counts.get("background")) and bool(req.get("background")),
                              out_dir=run_dir, augment=aug.config_to_dict(config) if config is not None else None,
                              splits_file=split_tags.path_for(ws.base_dir, ws.name))

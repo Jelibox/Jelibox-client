@@ -157,7 +157,7 @@ def prepare(job, progress=None):
     are split and augmented like the others and teach the model what is not there.
     job["test_fraction"] (default 0) holds a test part back that training never sees; job["shuffle"] mixes the
     pictures before the split (by default the split is by position). With job["splits_file"] the split comes from the
-    pictures' tags instead (split_tags): only the pictures without a tag are split by those rules, and then keep the tag. Returns a dict: yaml, scratch, n_train (augmented
+    pictures' tags instead (split_tags): nothing is tagged here, a picture without a tag trains. Returns a dict: yaml, scratch, n_train (augmented
     copies included), n_val, n_test, counts (boxes per class in the training part). `progress(done, total, text)` is called after every picture."""
     say = progress or (lambda done, total, text: None)
     say(0, 0, "Step 1/3  Reading the labels ...")
@@ -177,9 +177,7 @@ def prepare(job, progress=None):
             raise ValueError("The pictures this run was validated on are not in the dataset (or nothing is left to train on), so "
                              "the run cannot go on with it. Upload the same dataset again, or start a new training.")
     elif job.get("splits_file"):                               # every picture keeps its tag (train / valid / test) between trainings
-        train_pairs, val_pairs, test_pairs = split_tags.split_pairs(
-            pairs, split_tags.Tags(job["splits_file"]), float(job.get("val_fraction", 0.2)), float(job.get("test_fraction", 0.0)),
-            bool(job.get("shuffle")), job.get("split_seed"))
+        train_pairs, val_pairs, test_pairs = split_tags.split_pairs(pairs, split_tags.Tags(job["splits_file"]))
     else:
         train_pairs, val_pairs, test_pairs = head_data.split_three(
             pairs, float(job.get("val_fraction", 0.2)), float(job.get("test_fraction", 0.0)), bool(job.get("shuffle")),

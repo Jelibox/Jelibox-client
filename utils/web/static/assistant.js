@@ -204,6 +204,18 @@ function yoloWorldForm(data, ed) {
     targets: targets.get(), model_path: modelPath, model_class_map: map.get() }) };
 }
 
+function yoloeForm(data) {
+  const classes = data.classes, ye = data.yoloe;
+  const model = select(data.options.yoloe_models, ye.model);
+  const targets = targetRows(ye.target_classes, classes, 'e.g. white horse');
+  const conf = slider('Confidence threshold', data.confidence, 0.05, 0.95, 0.05);
+  const node = h('div', {},
+    h('p', { class: 'muted' }, 'YOLOE finds what you describe in words, no training needed. Boxes mode gives boxes; Polygon mode (the Mode button in the editor) gives the outline of each object too.'),
+    field('Model', model, 'Downloaded once into models/_yoloe. s = fastest (fine on a CPU), l = most accurate.'),
+    h('label', {}, 'TARGET CLASSES — search for → save as workspace class'), targets.node, h('hr'), conf.node);
+  return { node, collect: () => ({ section: 'yoloe', model: model.value, confidence: conf.get(), targets: targets.get() }) };
+}
+
 function locateForm(data) {
   const la = data.locate_anything, classes = data.classes;
   const targets = targetRows(la.target_classes, classes, 'English or Chinese');
@@ -297,7 +309,7 @@ function sam2Form(data, ed) {
 export async function settingsDialog(ed) {
   let data;
   try { data = await api(`ws/${enc(ed.instance)}/assistant`); } catch (err) { toast(err.message); return; }
-  const builders = { yolo_world: yoloWorldForm, locate_anything: locateForm, custom_head: headForm, sam2_dynamic: sam2Form };
+  const builders = { yolo_world: yoloWorldForm, yoloe: yoloeForm, locate_anything: locateForm, custom_head: headForm, sam2_dynamic: sam2Form };
   const form = builders[data.mode](data, ed);
   const error = h('div', { class: 'error', hidden: true });
   const body = h('div', { class: 'form' }, form.node, error);

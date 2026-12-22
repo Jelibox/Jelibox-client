@@ -202,6 +202,128 @@ class DownloadTests(AssistBase):
             self.assertEqual(self.post(f"{self.base}/infer", {"name": "a.png"}).status_code, 202)
 
 
+class YoloeTests(AssistBase):
+    """YOLOE: settings, the download question and the predictor (a fake YOLOE class, never real weights)."""
+
+    def setUp(self):
+        super().setUp()
+        from utils import assistant_modes
+        assistant_modes.set_mode(assistant_modes.MODE_YOLOE)
+        self.addCleanup(lambda: assistant_modes.set_mode(assistant_modes.MODE_YOLO_WORLD))
+        self.addCleanup(self.assistant._yoloe_cache.clear)
+
+    def put(self, **body):
+        return self.client.put(f"{self.base}/assistant", json=body, headers=H)
+
+    def ctx(self):
+        from utils.web.editing import Workspace
+        return self.assistant.Ctx(Workspace(self.tmp, INSTANCE))
+
+    def test_settings_are_validated_and_saved(self):
+        data = self.client.get(f"{self.base}/assistant").json()
+        self.assertEqual((data["mode"], data["provider"]), ("yoloe", "yoloe"))
+        self.assertIn("yoloe-11s-seg", data["options"]["yoloe_models"])
+        self.assertEqual(self.put(section="yoloe", model="nope", targets=[]).status_code, 400)
+        ok = self.put(section="yoloe", model="yoloe-11m-seg", confidence=0.3,
+                      targets=[{"prompt": "tabby cat", "map_to": "cat"}])
+        self.assertEqual(ok.status_code, 200, ok.text)
+        saved = self.client.get(f"{self.base}/assistant").json()
+        self.assertEqual((saved["yoloe"]["model"], saved["confidence"]), ("yoloe-11m-seg", 0.3))
+        self.assertEqual(saved["yoloe"]["target_classes"], [{"prompt": "tabby cat", "map_to": "cat"}])
+        warned = self.put(section="yoloe", model="yoloe-11s-seg", targets=[])
+        self.assertTrue(warned.json()["warnings"])
+
+    def test_it_asks_before_downloading_and_not_after(self):
+        res = self.post(f"{self.base}/infer", {"name": "a.png"})
+        self.assertEqual(res.status_code, 409)
+        self.assertIn("YOLOE", res.json()["needs_confirm"]["title"])
+        folder = os.path.join(self.tmp, "models", "_yoloe")
+        os.makedirs(folder)
+        open(os.path.join(folder, "yoloe-11s-seg.pt"), "wb").close()
+        pending = self.assistant.needs_download(self.ctx())                # the text encoder is still missing
+        self.assertIn("600 MB", pending["message"])
+        self.assertNotIn("yoloe-11s-seg", pending["message"])
+        open(os.path.join(folder, "mobileclip_blt.ts"), "wb").close()
+        self.assertIsNone(self.assistant.needs_download(self.ctx()))
+
+    def test_the_text_encoder_is_kept_in_the_yoloe_folder(self):
+        calls = {}
+
+        class Inner:
+            def parameters(self):
+                return iter([mock.Mock(device="cpu")])
+            def get_text_pe(self, names, cache_clip_model=False):
+                calls["encoder"] = self.clip_model.weight
+                calls["cached"] = cache_clip_model
+                return "pe"
+
+        class Encoder:
+            def __init__(self, device, weight):
+                self.weight = weight
+
+        model = mock.Mock(model=Inner())
+        fake = {"ultralytics": mock.Mock(), "ultralytics.nn": mock.Mock(),
+                "ultralytics.nn.text_model": mock.Mock(MobileCLIPTS=Encoder),
+                "ultralytics.utils": mock.Mock(),
+                "ultralytics.utils.downloads": mock.Mock(attempt_download_asset=lambda f: calls.setdefault("download", f))}
+        ctx = self.ctx()
+        with mock.patch.dict(sys.modules, fake):
+            self.assertEqual(self.assistant._yoloe_text_pe(ctx, model, ["cat"]), "pe")
+        self.assertEqual(calls["download"], ctx.yoloe_encoder())
+        self.assertEqual(calls["encoder"], os.path.join(self.tmp, "models", "_yoloe", "mobileclip_blt.ts"))
+        self.assertTrue(calls["cached"])
+        self.assertFalse(hasattr(model.model, "clip_model"))                    # not kept in memory
+
+    def test_the_predictor_maps_prompts_to_classes_and_drops_masks_in_box_mode(self):
+        import numpy as np
+        calls = {}
+
+        class Boxes:
+            xyxy = np.array([[10.0, 10.0, 70.0, 70.0]]); conf = np.array([0.9]); cls = np.array([0])
+
+            def __iter__(self):                                     # like Ultralytics: one Boxes per box
+                one = Boxes()
+                return iter([one])
+
+        class Masks:
+            xy = [np.array([[10.0, 10.0], [70.0, 10.0], [40.0, 70.0]])]
+
+        class Result:
+            boxes, masks = Boxes(), Masks()
+
+        class FakeYOLOE:
+            def __init__(self, path):
+                calls["path"] = path
+            def get_text_pe(self, names):
+                calls["pe"] = list(names); return "pe"
+            def set_classes(self, names, pe):
+                calls["classes"] = list(names)
+            def predict(self, image, **kw):
+                return [Result()]
+
+        ws = self.ctx()
+        ws.cfg["yoloe"]["target_classes"] = [{"prompt": "tabby cat", "map_to": "cat"}]
+        fake_torch = mock.MagicMock()                                  # the test venv has no torch
+        with mock.patch.dict(sys.modules, {"ultralytics": mock.Mock(YOLOE=FakeYOLOE, YOLO=FakeYOLOE), "torch": fake_torch}):
+            with mock.patch.object(self.assistant, "_yoloe_text_pe", lambda c, m, names: m.get_text_pe(names)):
+                boxes_only = self.assistant.build_predictor(ws, polygon=False)
+            self.assertEqual(calls["classes"], ["tabby cat"])
+            self.assertTrue(calls["path"].endswith(os.path.join("_yoloe", "yoloe-11s-seg.pt")))
+            preds, polygon = boxes_only(np.zeros((100, 100, 3), np.uint8))
+        self.assertFalse(polygon)
+        self.assertEqual([p["cls"] for p in preds], ["cat"])
+        self.assertNotIn("poly", preds[0])
+        with mock.patch.dict(sys.modules, {"ultralytics": mock.Mock(YOLOE=FakeYOLOE, YOLO=FakeYOLOE), "torch": fake_torch}):
+            outlines, polygon = self.assistant.build_predictor(ws, polygon=True)(np.zeros((100, 100, 3), np.uint8))
+        self.assertTrue(polygon)
+        self.assertEqual(len(outlines[0]["poly"]), 3)
+
+    def test_no_target_class_is_a_clear_error(self):
+        with mock.patch.dict(sys.modules, {"ultralytics": mock.Mock()}):
+            with self.assertRaises(self.assistant.AssistantError):
+                self.assistant.build_predictor(self.ctx())
+
+
 class InferTests(AssistBase):
     def test_returns_only_what_is_new_and_leaves_overlaps_to_the_existing_annotation(self):
         job = self.run_infer(fake_predictor([CAT_BOX, {"rect": (200, 100, 300, 200), "conf": 0.8, "cls": "dog"},

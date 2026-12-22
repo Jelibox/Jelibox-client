@@ -9,6 +9,14 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
+### Added
+
+- **YOLOE, a fifth Label Assistant mode.** Describe what to find in words like YOLO-World; the `yoloe-11s/m/l-seg` models also draw outlines in polygon mode. The model (30-100 MB) and its text encoder (about 600 MB) download once into `models/_yoloe` after you confirm; checked on a CPU with `yoloe-11s-seg`. The mode window now scrolls when there are more modes than fit.
+
+### Changed
+
+- **Every picture has a split from the moment it is added, and the Train window follows it.** Add Workspace (and the "+" on a workspace) now asks for the Train / Valid / Test shares (a colour bar, 70 / 20 / 10 by default, plus a Mix box) and tags every new picture right away; pictures that come with a split of their own (a Jelibox export, train / valid / test folders) keep it. The Train window no longer has a split bar, **Refresh** no longer tags anything and the training never tags: it uses the tags as they are, and a picture without one (from an older version) trains. The window shows the split now, and the new **Re-split** button gives every picture of the workspace a new split at shares you choose, in order or mixed. **Re-split replaces Mix picture and Reset tags.**
+
 ## [2.1.1] - 2026-12-14
 
 ### Changed

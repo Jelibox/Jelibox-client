@@ -245,24 +245,54 @@ def partition(items, name_of, store, train_pct, valid_pct, rng=None):
     return parts["train"], parts["valid"], parts["test"]
 
 
-def split_pairs(pairs, store, val_fraction, test_fraction, shuffle=False, seed=None):
-    """(train, val, test) for a training: `pairs` = [(image path, label path)] sorted into the three parts by their tags;
-    the untagged get theirs first (blocks by position, or mixed with `shuffle`). ValueError when a part that must
-    have pictures is empty."""
+def split_pairs(pairs, store):
+    """(train, val, test) for a training: `pairs` = [(image path, label path)] sorted into the three parts by their tags.
+    Nothing is tagged here: a picture without a tag (it came from an older version) trains. ValueError when there is
+    nothing to validate on."""
     if len(pairs) < 2:
         raise ValueError("Need at least 2 labelled images to split into train and validation.")
-    tag_untagged(store, [p[0] for p in pairs], fractions_to_targets(val_fraction, test_fraction),
-                 random.Random(seed) if shuffle else None)
     tags = store.get()
     parts = {t: [] for t in TAGS}
     for pair in pairs:
         parts[tags.get(key(pair[0]), "train")].append(pair)
     if not parts["train"]:
-        raise ValueError("No picture is tagged train. Tag some pictures train (the editor's Split box, or Reset tags in the Train window), then try again.")
+        raise ValueError("No picture is in the train part. Press Re-split in the Train window (or tag some pictures train in the editor), then try again.")
     if not parts["valid"]:
-        raise ValueError("No picture is tagged valid, so the training has nothing to score itself on. Tag some pictures valid "
-                         "(the editor's Split box, or Reset tags in the Train window), then try again.")
+        raise ValueError("No picture is in the valid part, so the training has nothing to score itself on. Press Re-split in the "
+                         "Train window (or tag some pictures valid in the editor), then try again.")
     return parts["train"], parts["valid"], parts["test"]
+
+
+def natural_key(text):
+    """Sort key that puts p2 before p10 (so a video's frames stay in order)."""
+    import re
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", text)]
+
+
+def resplit(store, names, train_pct, valid_pct, mix=False, rng=None):
+    """Give EVERY picture of `names` a new tag at the shares: the first ones train, then valid, then test (in the order of
+    the names, so the near-duplicate frames of a video stay together), or mixed first with `mix`. Replaces the tags
+    they had. Returns {train, valid, test}."""
+    keys = list(dict.fromkeys(key(n) for n in names))
+    if mix:
+        (rng or random).shuffle(keys)
+    counts = shares_to_targets(train_pct, valid_pct)(len(keys))
+    changes, at = {}, 0
+    for tag, n in zip(TAGS, counts):
+        for k in keys[at:at + n]:
+            changes[k] = tag
+        at += n
+    if changes:
+        store.update(changes)
+    return count(changes.values())
+
+
+def tag_new(store, names, train_pct, valid_pct, mix=False, rng=None):
+    """Give a tag to the pictures of `names` that have none (a new import), so the whole batch ends at the shares while the
+    ones that came with a tag keep it. Returns {train, valid, test} over `names`."""
+    tag_untagged(store, names, shares_to_targets(train_pct, valid_pct), (rng or random) if mix else None)
+    tags = store.get()
+    return count(tags[k] for k in dict.fromkeys(key(n) for n in names) if k in tags)
 
 
 # ------------------------------------------------------------------ what an export says about its split

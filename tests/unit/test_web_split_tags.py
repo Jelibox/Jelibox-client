@@ -84,73 +84,47 @@ class TrainWindowTests(TagBase):
         counts = self.client.get(self.url).json()["counts"]
         self.assertEqual(counts["tags"], {"train": 0, "valid": 0, "test": 0, "untagged": 2})
 
-    def test_refresh_with_tag_gives_a_tag_to_the_pictures_without_one_and_keeps_the_others(self):
+    def test_refresh_never_tags_anything(self):
         self.label_two()
-        self.tag("a.png", "test")
-        self.finish(self.post(f"{self.url}/recount", {"tag": {"valid_pct": 50, "test_pct": 0, "shuffle": False, "background": False}}))
-        tags = self.splits().get()
-        self.assertEqual(tags["a"], "test")
-        self.assertEqual(set(tags), {"a", "b"})
-        counts = self.client.get(self.url).json()["counts"]
-        self.assertEqual(counts["tags"]["untagged"], 0)
+        self.finish(self.post(f"{self.url}/recount", {"tag": {"valid_pct": 50}}))          # an old page may still send it
+        self.assertEqual(self.splits().get(), {})
 
-    def test_mix_replaces_every_tag_with_a_new_random_one_at_the_shares(self):
-        from unittest import mock
-        self.label_two()
+    def test_resplit_tags_every_picture_in_order_at_the_shares_and_replaces_old_tags(self):
         self.tag("a.png", "test")
         self.tag("b.png", "test")
-        self.tag("c.jpg", "valid")                                     # not labelled: not part of the training, keeps its tag
+        self.finish(self.post(f"{self.url}/resplit", {"train_pct": 34, "valid_pct": 33, "mix": False}))
+        tags = self.splits().get()
+        self.assertEqual(tags, {"a": "train", "b": "valid", "c": "test", "d": "test"})     # natural order a, b, c.jpg, d.bmp
+        counts = self.client.get(self.url).json()["counts"]["tags"]
+        self.assertEqual(counts["untagged"], 0)
 
-        class Reversed:                                               # a "random" order that is not the order of the names
+    def test_resplit_mixed_does_not_follow_the_order_of_the_names(self):
+        from unittest import mock
+
+        class Reversed:
             def __init__(self, seed=None):
                 pass
 
             def shuffle(self, items):
                 items.reverse()
         with mock.patch("utils.workspace_counts.random.Random", Reversed):
-            self.finish(self.post(f"{self.url}/mix-tags", {"valid_pct": 50, "test_pct": 0, "background": False}))
-        tags = self.splits().get()
-        self.assertEqual((tags["b"], tags["a"], tags["c"]), ("train", "valid", "valid"))
-        self.assertEqual(self.client.get(self.url).json()["tag_counts"]["test"], 0)
+            self.finish(self.post(f"{self.url}/resplit", {"train_pct": 34, "valid_pct": 33, "mix": True}))
+        self.assertEqual(self.splits().get(), {"d": "train", "c": "valid", "b": "test", "a": "test"})
 
-    def test_mix_needs_two_labelled_pictures_and_sane_shares(self):
-        res = self.post(f"{self.url}/mix-tags", {"valid_pct": 20, "test_pct": 0})
-        self.assertEqual(res.status_code, 202)
-        for _ in range(200):
-            job = self.client.get(f"/api/jobs/{res.json()['id']}").json()
-            if job["state"] != "running":
-                break
-            time.sleep(0.05)
-        self.assertEqual(job["state"], "error")
-        self.assertIn("at least 2", job["error"])
-        self.assertEqual(self.splits().get(), {})
-        self.assertEqual(self.post(f"{self.url}/mix-tags", {"valid_pct": 80, "test_pct": 40}).status_code, 400)
-        self.assertEqual(self.post(f"{self.url}/mix-tags", {"valid_pct": 500}).status_code, 400)
-
-    def test_mix_needs_a_signed_in_user(self):
-        self.post("/api/logout")
-        self.assertEqual(self.client.post(f"{self.url}/mix-tags", json={}, headers=H).status_code, 401)
-
-    def test_a_wrong_share_is_refused(self):
-        res = self.post(f"{self.url}/recount", {"tag": {"valid_pct": 500}})
-        self.assertEqual(res.status_code, 400)
-
-    def test_reset_tags_takes_every_tag_off(self):
-        self.label_two()
-        self.tag("a.png", "valid")
-        self.tag("c.jpg", "test")
-        self.finish(self.post(f"{self.url}/reset-tags"))
-        self.assertEqual(self.splits().get(), {})
-        self.assertEqual(self.client.get(self.url).json()["tag_counts"]["untagged"], 0)
-
-    def test_reset_tags_is_refused_while_this_workspace_trains(self):
+    def test_resplit_refuses_bad_shares_and_a_running_training_and_needs_a_session(self):
+        self.assertEqual(self.post(f"{self.url}/resplit", {"train_pct": 80, "valid_pct": 40}).status_code, 400)
+        self.assertEqual(self.post(f"{self.url}/resplit", {"train_pct": 0}).status_code, 400)
         from utils import process_guard
-        self.tag("a.png", "valid")
-        process_guard.claim(self.tmp, "pets", os.getpid())                 # this test process stands in for the training
+        process_guard.claim(self.tmp, "pets", os.getpid())
         self.addCleanup(process_guard.release, self.tmp, os.getpid())
-        res = self.post(f"{self.url}/reset-tags")
-        self.assertEqual(res.status_code, 400)
-        self.assertEqual(self.splits().get(), {"a": "valid"})
+        self.assertEqual(self.post(f"{self.url}/resplit", {"train_pct": 70, "valid_pct": 20}).status_code, 400)
+        self.assertEqual(self.splits().get(), {})
+        self.post("/api/logout")
+        self.assertEqual(self.client.post(f"{self.url}/resplit", json={}, headers=H).status_code, 401)
+
+    def test_the_old_reset_and_mix_routes_are_gone(self):
+        for name in ("reset-tags", "mix-tags"):
+            self.assertIn(self.post(f"{self.url}/{name}").status_code, (404, 405))
 
     def test_a_training_gets_the_tags_file_in_its_job(self):
         res = self.post(self.url, self.yolo())
@@ -158,11 +132,6 @@ class TrainWindowTests(TagBase):
         self.wait_end()
         job = self.job_file("yolo_run")
         self.assertEqual(job["splits_file"], os.path.join(self.tmp, "YOLOdataset", "pets", "splits.json"))
-
-    def test_the_mix_choice_still_goes_to_the_job(self):
-        self.post(self.url, self.yolo(shuffle=True))
-        self.wait_end()
-        self.assertTrue(self.job_file("yolo_run")["shuffle"])
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 """
 Agent runs: everything an AI agent writes to a dataset goes through a run, so a person can review it and take it back.
 
-A run is a folder  YOLOdataset/<workspace>/agent_runs/<run id>/
+A run is a folder  annotations/runs/<task>/<workspace>/<run id>/
     meta.json         who (the agent), why (its note), when, and the counts per review state
     p/<picture>.json  one file per picture the run touched: what was there BEFORE (so it can be put back), the version
                       the run left behind, and the review state: pending | accepted | reverted | changed
@@ -18,6 +18,7 @@ import re
 import secrets
 import time
 
+from .. import tasks
 from .editing import Conflict, EditError
 
 _RUN = re.compile(r"^\d{9,12}-[0-9a-f]{4}$")
@@ -103,7 +104,7 @@ def _apply(boxes, items):
 class AgentRuns:
     def __init__(self, ws):
         self.ws = ws
-        self.root = os.path.join(ws.base_dir, "YOLOdataset", ws.name, "agent_runs")
+        self.root = tasks.runs_dir(ws.base_dir, ws.task, ws.name)
 
     # ---------------------------------------------------------------- paths
     def _dir(self, run_id):
@@ -235,7 +236,7 @@ class AgentRuns:
             path = self._pic(folder, name)
             rec = _read(path) if os.path.isfile(path) else None
             if rec is None:
-                existed = os.path.exists(ws.xml(name))
+                existed = os.path.exists(ws.label(name))
                 current = ws.load(name) if existed else {"bboxes": [], "polygons": []}
                 rec = {"name": name, "before": {"existed": existed, "bboxes": current["bboxes"],
                                                 "polygons": current["polygons"]}, "after_version": None,
@@ -291,7 +292,7 @@ class AgentRuns:
                     path = self._pic(folder, name)
                     rec = _read(path) if os.path.isfile(path) else None
                     if rec is None:
-                        existed = os.path.exists(ws.xml(name))
+                        existed = os.path.exists(ws.label(name))
                         current = ws.load(name) if existed else {"bboxes": [], "polygons": []}
                         rec = {"name": name, "before": {"existed": existed, "bboxes": current["bboxes"],
                                                         "polygons": current["polygons"]},
@@ -323,7 +324,7 @@ class AgentRuns:
         done, failed, conflicts = 0, [], []
         for name, items in by_name.items():
             try:
-                current = self.ws.load(name) if os.path.exists(self.ws.xml(name)) else {"bboxes": [], "polygons": []}
+                current = self.ws.load(name) if os.path.exists(self.ws.label(name)) else {"bboxes": [], "polygons": []}
                 self.save(run_id, name, _apply(current["bboxes"], items), current["polygons"])
                 done += 1
             except Conflict:
@@ -390,7 +391,7 @@ class AgentRuns:
                     if before["existed"]:
                         ws.save(name, before["bboxes"], before["polygons"], force=True)
                     else:
-                        for target in (ws.xml(name), os.path.join(ws.labels, os.path.splitext(name)[0] + ".txt")):
+                        for target in (ws.label(name),):
                             try:
                                 os.remove(target)
                             except FileNotFoundError:

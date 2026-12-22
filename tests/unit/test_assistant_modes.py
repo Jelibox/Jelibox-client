@@ -29,8 +29,14 @@ class ModeSettingTests(unittest.TestCase):
         self.assertEqual(am.get_mode(), am.MODE_LOCATE)
         with self.assertRaises(ValueError):
             am.set_mode("nonsense")
-        app_settings.set("mode", "garbage")                      # a hand-edited file must not break the app
+        app_settings.set("modes", {"detection": "garbage"})      # a hand-edited file must not break the app
         self.assertEqual(am.get_mode(), am.MODE_YOLO_WORLD)
+
+    def test_every_task_has_its_own_mode_and_a_2x_choice_is_the_default(self):
+        app_settings.set("mode", am.MODE_SAM2)                    # what a 2.x Jelibox saved
+        self.assertEqual((am.get_mode("detection"), am.get_mode("segmentation")), (am.MODE_SAM2, am.MODE_SAM2))
+        am.set_mode(am.MODE_YOLOE, "segmentation")
+        self.assertEqual((am.get_mode("detection"), am.get_mode("segmentation")), (am.MODE_SAM2, am.MODE_YOLOE))
 
     def test_there_are_exactly_five_modes_with_titles(self):
         ids = [m[0] for m in am.MODES]
@@ -60,7 +66,7 @@ class ConfigSchemaTests(unittest.TestCase):
 
     def test_old_configs_get_the_new_blocks_with_defaults(self):
         data = wc._normalize({"classes": ["a"], "label_assistant": {"provider": "yolo_world", "confidence": 0.4}})
-        a = data["label_assistant"]
+        a = data["legacy"]["label_assistant"]                                # a 2.x config, kept until migrated
         self.assertEqual(a["confidence"], 0.4)
         self.assertEqual(a["locate_anything"], wc.LOCATE_DEFAULTS)
         self.assertEqual(a["custom_head"], wc.HEAD_DEFAULTS)
@@ -68,15 +74,15 @@ class ConfigSchemaTests(unittest.TestCase):
 
     def test_new_providers_are_accepted_and_unknown_ones_are_not(self):
         for p in (wc.PROVIDER_LOCATE, wc.PROVIDER_HEAD):
-            self.assertEqual(wc._normalize({"label_assistant": {"provider": p}})["label_assistant"]["provider"], p)
-        self.assertEqual(wc._normalize({"label_assistant": {"provider": "x"}})["label_assistant"]["provider"],
+            self.assertEqual(wc._normalize_assistant({"provider": p})["provider"], p)
+        self.assertEqual(wc._normalize_assistant({"provider": "x"})["provider"],
                          wc.PROVIDER_YOLO_WORLD)
 
     def test_locate_settings_are_validated(self):
         raw = {"label_assistant": {"locate_anything": {
             "generation_mode": "turbo", "device": "tpu", "short_side": 99999, "max_new_tokens": "many",
             "passes": 3, "temperature": 5, "target_classes": [{"prompt": "cat", "map_to": "c"}, "junk", {"x": 1}]}}}
-        la = wc._normalize(raw)["label_assistant"]["locate_anything"]
+        la = wc._normalize_assistant(raw["label_assistant"])["locate_anything"]
         self.assertEqual(la["generation_mode"], "hybrid")
         self.assertEqual(la["device"], "auto")
         self.assertEqual(la["short_side"], wc.LOCATE_DEFAULTS["short_side"])
@@ -89,7 +95,7 @@ class ConfigSchemaTests(unittest.TestCase):
         raw = {"label_assistant": {"custom_head": {
             "head_path": "  models/x/head_best.pt ", "detector_classes": [39, 0, 0, -1, "a", True],
             "iou": 7, "min_head_conf": 0.25, "class_map": {"sleeping": "rider", "x": 1, 2: "y"}}}}
-        h = wc._normalize(raw)["label_assistant"]["custom_head"]
+        h = wc._normalize_assistant(raw["label_assistant"])["custom_head"]
         self.assertEqual(h["head_path"], "models/x/head_best.pt")
         self.assertEqual(h["detector_classes"], [0, 39])
         self.assertEqual(h["iou"], wc.HEAD_DEFAULTS["iou"])
@@ -97,7 +103,7 @@ class ConfigSchemaTests(unittest.TestCase):
         self.assertEqual(h["class_map"], {"sleeping": "rider"})
 
     def test_empty_detector_classes_fall_back_to_person(self):
-        h = wc._normalize({"label_assistant": {"custom_head": {"detector_classes": []}}})["label_assistant"]["custom_head"]
+        h = wc._normalize_assistant({"custom_head": {"detector_classes": []}})["custom_head"]
         self.assertEqual(h["detector_classes"], [0])
 
     def test_round_trip_through_the_file(self):

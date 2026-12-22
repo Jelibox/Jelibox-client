@@ -14,7 +14,7 @@ from utils import yolo_train_job as yj
 
 def store():
     folder = tempfile.mkdtemp()
-    return st.Tags(os.path.join(folder, "YOLOdataset", "ws", "splits.json"))
+    return st.Tags(os.path.join(folder, "annotations", "splits", "ws" + ".json"))
 
 
 class BasicsTests(unittest.TestCase):
@@ -34,7 +34,7 @@ class BasicsTests(unittest.TestCase):
         again = st.Tags(s.path)
         self.assertEqual(again.get(), {"a": "train", "b": "valid", "c": "test"})
         self.assertEqual(again.tag_of("/any/where/b.jpg"), "valid")
-        self.assertEqual(st.path_for("/base", "ws"), os.path.join("/base", "YOLOdataset", "ws", "splits.json"))
+        self.assertEqual(st.path_for("/base", "ws"), os.path.join("/base", "annotations", "splits", "ws.json"))
 
     def test_none_takes_a_tag_off_and_a_wrong_tag_changes_nothing(self):
         s = store()
@@ -303,7 +303,7 @@ class ExportTests(unittest.TestCase):
 class TrainingJobTests(unittest.TestCase):
     def setUp(self):
         self.root, self.images, self.labels, self.voc = make_workspace(12)
-        self.splits = os.path.join(self.root, "YOLOdataset", "ws", "splits.json")
+        self.splits = os.path.join(self.root, "annotations", "splits", "ws" + ".json")
         self.job = {"kind": "yolo", "images_folders": [os.path.join(self.images, "ws-1")], "labels_folder": self.labels,
                     "classes": ["cat"], "val_fraction": 0.25, "scratch_dir": os.path.join(self.root, "scratch"),
                     "splits_file": self.splits}

@@ -22,15 +22,16 @@ class WorkspaceConfigTests(unittest.TestCase):
     def test_legacy_txt_is_migrated_in_order_and_removed(self):
         with open(os.path.join(self.tmp, "w.txt"), "w", encoding="utf-8") as f:
             f.write("handgun\nrifle\nknife\n")
-        self.assertEqual(wc.get_classes("w"), ["handgun", "rifle", "knife"])
+        self.assertEqual(wc.legacy_classes("w"), ["handgun", "rifle", "knife"])
         self.assertTrue(os.path.exists(os.path.join(self.tmp, "w.json")))
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "w.txt")))
-        # second read comes from JSON, same order
-        self.assertEqual(wc.get_classes("w"), ["handgun", "rifle", "knife"])
+        # second read comes from JSON, same order; no task yet
+        self.assertEqual(wc.legacy_classes("w"), ["handgun", "rifle", "knife"])
+        self.assertEqual((wc.tasks_of("w"), wc.get_classes("w")), ([], None))
 
     def test_empty_legacy_txt_gives_empty_list_not_none(self):
         open(os.path.join(self.tmp, "e.txt"), "w").close()
-        self.assertEqual(wc.get_classes("e"), [])
+        self.assertEqual(wc.legacy_classes("e"), [])
 
     def test_defaults_are_filled_in(self):
         wc.set_classes("w", ["a"])
@@ -47,12 +48,27 @@ class WorkspaceConfigTests(unittest.TestCase):
                                            "yolo_world": {"model": "bogus",
                                                           "target_classes": [{"prompt": "x"}, "junk", {"prompt": 5}]}}}, f)
         d = wc.load("g")
-        self.assertEqual(d["classes"], ["a"])
-        a = d["label_assistant"]
+        self.assertEqual(d["legacy"]["classes"], ["a"])
+        a = d["legacy"]["label_assistant"]
         self.assertEqual(a["provider"], wc.PROVIDER_YOLO_WORLD)
         self.assertEqual(a["confidence"], 0.3)
         self.assertEqual(a["yolo_world"]["model"], "yolov8s-world")
         self.assertEqual(a["yolo_world"]["target_classes"], [{"prompt": "x", "map_to": ""}])
+
+    def test_every_task_has_its_own_classes_and_settings(self):
+        wc.set_classes("w", ["car"])                                            # detection by default
+        wc.add_task("w", "segmentation", ["car", "road"])
+        self.assertEqual(wc.tasks_of("w"), ["detection", "segmentation"])
+        self.assertEqual((wc.get_classes("w"), wc.get_classes("w", "segmentation")), (["car"], ["car", "road"]))
+        a = wc.get_assistant("w", "segmentation")
+        a["confidence"] = 0.6
+        wc.set_assistant("w", a, "segmentation")
+        self.assertEqual((wc.get_assistant("w")["confidence"], wc.get_assistant("w", "segmentation")["confidence"]), (0.3, 0.6))
+        self.assertIsNone(wc.get_classes("w", "pose"))
+        wc.remove_task("w", "detection")
+        self.assertEqual(wc.tasks_of("w"), ["segmentation"])
+        with open(os.path.join(self.tmp, "w.json")) as f:
+            self.assertEqual(json.load(f)["version"], 2)
 
     def test_corrupt_json_is_treated_as_missing(self):
         with open(os.path.join(self.tmp, "c.json"), "w") as f:

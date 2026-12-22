@@ -36,8 +36,8 @@ class AnalysisBase(EditorBase):
     def view(self, token, **body):
         return self.client.post(f"/api/analysis/{token}/view", json=body, headers=H)
 
-    def xml(self, name):
-        with open(os.path.join(self.voc, name), encoding="utf-8") as f:
+    def label(self, name):
+        with open(os.path.join(self.labels, name), encoding="utf-8") as f:
             return f.read()
 
 
@@ -106,7 +106,7 @@ class NumbersTests(AnalysisBase):
 
     def test_a_simulated_size_changes_the_objects_not_the_files(self):
         token, _ = self.analyze()
-        before = self.xml("a.xml")
+        before = self.label("a.txt")
         v = self.view(token, size=640, mode="letterbox").json()
         self.assertEqual(v["smallest"], [20, 20])
         self.assertEqual(v["smallest_original"], [10, 10])
@@ -115,7 +115,7 @@ class NumbersTests(AnalysisBase):
         self.assertEqual((v["smallest"][0], round(v["smallest"][1], 1)), (20, 26.7))
         v = self.view(token).json()                                                   # back to the original sizes
         self.assertEqual((v["size"], v["smallest"]), (None, [10, 10]))
-        self.assertEqual(self.xml("a.xml"), before)
+        self.assertEqual(self.label("a.txt"), before)
 
     def test_the_limit_changes_the_warning_and_is_remembered(self):
         from utils import app_settings
@@ -160,8 +160,8 @@ class RefusalTests(AnalysisBase):
             self.assertIn(self.client.post(path, json={}).status_code, (400, 403), path)       # no X-Jelibox header
 
     def test_an_empty_workspace_gives_empty_charts(self):
-        os.remove(os.path.join(self.voc, "a.xml"))
-        os.remove(os.path.join(self.voc, "b.xml"))
+        os.remove(os.path.join(self.labels, "a.txt"))
+        os.remove(os.path.join(self.labels, "b.txt"))
         _, v = self.analyze()
         self.assertEqual((v["objects"], v["labelled"]), (0, 0))
         self.assertIsNone(v["smallest"])

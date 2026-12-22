@@ -56,6 +56,11 @@ _stores = {}
 _stores_lock = threading.Lock()
 
 
+def store_key(ws):
+    """SAM 2 references are kept per task of a workspace (the class lists differ)."""
+    return f"{ws.name}@{ws.task}"
+
+
 def sam_store(workspace):
     from .. import sam2_dynamic as sd
     with _stores_lock:
@@ -80,11 +85,11 @@ class Ctx:
     def __init__(self, ws, mode=None):
         self.ws = ws
         self.base_dir = ws.base_dir
-        self.cfg = wcfg.get_assistant(ws.name)
-        self.mode = mode or assistant_modes.get_mode()
+        self.cfg = wcfg.get_assistant(ws.name, ws.task)
+        self.mode = mode or assistant_modes.get_mode(ws.task)
         self.provider = assistant_modes.provider_for(self.mode, self.cfg["provider"])
         self.classes = ws.classes.get_classes()
-        self.own_model = os.path.join(ws.base_dir, "models", ws.name, "modelAssistant.pt")
+        self.own_model = os.path.join(ws.models, "modelAssistant.pt")
 
     def custom_model_file(self):
         """The browsed model when one is chosen (None if it is gone), else the workspace's own trained model."""
@@ -237,7 +242,7 @@ def build_predictor(ctx, status=None, conf=None, exclude=None, polygon=False):
         return ap.head_predictor(cfg["custom_head"], conf, ctx.classes, ctx.base_dir)
     if ctx.provider == wcfg.PROVIDER_SAM2:
         return ap.sam2_predictor(cfg["sam2_dynamic"], ctx.classes, ctx.base_dir, polygon=polygon, exclude=exclude,
-                                 status=status, store=sam_store(ctx.ws.name))
+                                 status=status, store=sam_store(store_key(ctx.ws)))
     try:
         from ultralytics import YOLO
     except Exception as exc:
@@ -356,7 +361,7 @@ def autoannotate(ctx, job, only_unlabeled=True, polygon=False):
 
     def save(name, shape, bboxes, polygons):
         with ws.lock:
-            aio.write_annotations(ws.voc, ws.labels, name, shape, bboxes, polygons, classes)
+            aio.write_label(ws.labels, name, ws.task, shape[1], shape[0], bboxes, polygons, classes)
 
     def work():
         predict = build_predictor(ctx, lambda text: job.progress(text=text), polygon=polygon)
@@ -396,7 +401,7 @@ def settings_payload(ws):
             "coco_names": COCO_NAMES,
         },
         "own_model": os.path.exists(ctx.own_model),
-        "references": len(sam_store(ws.name)),
+        "references": len(sam_store(store_key(ws))),
     }
     if ctx.mode == assistant_modes.MODE_LOCATE:
         out["status"] = locate_status()
@@ -553,7 +558,7 @@ def save_settings(ws, data):
         cfg["batch"]["only_unlabeled"] = bool(data.get("only_unlabeled"))
     else:
         raise EditError("Unknown settings section.")
-    wcfg.set_assistant(ws.name, cfg)
+    wcfg.set_assistant(ws.name, cfg, ws.task)
     return warnings
 
 
@@ -583,6 +588,10 @@ def load_labeled(ws):
     """Fill the workspace's SAM 2 references from the pictures already annotated on disk (the newest ones)."""
     from .. import sam2_dynamic as sd
     from .. import workspace_manager as wm
-    limit = wcfg.get_assistant(ws.name)["sam2_dynamic"]["max_references"]
+    limit = wcfg.get_assistant(ws.name, ws.task)["sam2_dynamic"]["max_references"]
     records = sd.workspace_images(wm.DATASETS_ROOT, ws.name)
-    return sam_store(ws.name).load_labeled(records, ws.voc, limit)
+
+    def read(source):
+        found = ws.load(os.path.basename(source))
+        return found["bboxes"], found["polygons"]
+    return sam_store(store_key(ws)).load_labeled(records, ws.labels, limit, read)

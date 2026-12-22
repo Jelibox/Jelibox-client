@@ -351,7 +351,7 @@ class InferTests(AssistBase):
 
     def test_nothing_is_written_to_disk_by_infer(self):
         self.run_infer(fake_predictor([CAT_BOX]))
-        self.assertEqual(os.listdir(self.voc) if os.path.isdir(self.voc) else [], [])
+        self.assertEqual(os.listdir(self.labels) if os.path.isdir(self.labels) else [], [])
 
     def test_a_problem_the_user_can_fix_is_the_job_message(self):
         def broken(ctx, status=None, **kw):
@@ -378,13 +378,13 @@ class AutoAnnotateTests(AssistBase):
             self.assertEqual(res.status_code, 202, res.text)
             return self.finish(res)
 
-    def test_labels_every_picture_and_saves_voc_and_yolo(self):
+    def test_labels_every_picture_and_saves_its_label(self):
         job = self.run_all(fake_predictor([CAT_BOX]))
         self.assertEqual(job["state"], "done", job.get("error"))
         r = job["result"]
         self.assertEqual((r["total"], r["annotated"], r["added"], r["cancelled"]), (3, 3, 3, False))
         for name in ("a", "b", "c"):
-            self.assertTrue(os.path.isfile(os.path.join(self.voc, name + ".xml")))
+            self.assertTrue(os.path.isfile(os.path.join(self.labels, name + ".txt")))
             self.assertTrue(os.path.isfile(os.path.join(self.labels, name + ".txt")))
         self.assertEqual(self.load("a.png")["bboxes"], [[10, 10, 70, 70, "cat"]])
         self.assertEqual(open(os.path.join(self.labels, "a.txt")).read().split()[0], "0")

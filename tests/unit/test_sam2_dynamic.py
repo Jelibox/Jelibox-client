@@ -103,19 +103,18 @@ class ReferenceStoreTests(unittest.TestCase):
 
     def test_loading_labeled_images_from_disk_keeps_one_record_each_and_the_newest_limit(self):
         tmp = tempfile.mkdtemp()
-        voc = os.path.join(tmp, "voc")
-        os.makedirs(voc)
+        labels = os.path.join(tmp, "labels")
+        os.makedirs(labels)
         records = []
         for n in range(4):
             img = write_png(os.path.join(tmp, f"i{n}.png"))
             records.append({"source": img, "base": f"i{n}"})
-            with open(os.path.join(voc, f"i{n}.xml"), "w") as f:
-                f.write("<annotation><size><width>160</width><height>120</height></size><object><name>helmet</name>"
-                        "<bndbox><xmin>10</xmin><ymin>10</ymin><xmax>90</xmax><ymax>90</ymax></bndbox></object></annotation>")
-            os.utime(os.path.join(voc, f"i{n}.xml"), (1000 + n, 1000 + n))
-        self.assertEqual(self.store.load_labeled(records, voc, limit=2), 2)
+            open(os.path.join(labels, f"i{n}.txt"), "w").close()
+            os.utime(os.path.join(labels, f"i{n}.txt"), (1000 + n, 1000 + n))
+        read = lambda source: ([[10, 10, 90, 90, "helmet"]], [])                  # what the workspace reads from a label
+        self.assertEqual(self.store.load_labeled(records, labels, 2, read), 2)
         self.assertEqual([os.path.basename(p) for p, _ in self.store.select(9, CLASSES)], ["i2.png", "i3.png"])
-        self.store.load_labeled(records, voc, limit=2)                              # again: still no duplicates
+        self.store.load_labeled(records, labels, 2, read)                           # again: still no duplicates
         self.assertEqual(len(self.store), 2)
 
 
@@ -442,13 +441,13 @@ class ProviderTests(unittest.TestCase):
 
 class ConfigAndModeTests(unittest.TestCase):
     def test_defaults_and_validation(self):
-        self.assertEqual(wc._normalize({})["label_assistant"]["sam2_dynamic"], wc.SAM2_DEFAULTS)
+        self.assertEqual(wc._normalize_assistant(None)["sam2_dynamic"], wc.SAM2_DEFAULTS)
         raw = {"label_assistant": {"sam2_dynamic": {"model": "evil.pt", "imgsz": 999, "max_references": 99, "min_score": -1}}}
-        self.assertEqual(wc._normalize(raw)["label_assistant"]["sam2_dynamic"], wc.SAM2_DEFAULTS)
+        self.assertEqual(wc._normalize_assistant(raw["label_assistant"])["sam2_dynamic"], wc.SAM2_DEFAULTS)
         good = {"label_assistant": {"sam2_dynamic": {"model": "sam2.1_t.pt", "imgsz": 512, "max_references": 3, "min_score": 0.2}}}
-        self.assertEqual(wc._normalize(good)["label_assistant"]["sam2_dynamic"],
+        self.assertEqual(wc._normalize_assistant(good["label_assistant"])["sam2_dynamic"],
                          {"model": "sam2.1_t.pt", "imgsz": 512, "max_references": 3, "min_score": 0.2})
-        self.assertEqual(wc._normalize({"label_assistant": {"provider": "sam2_dynamic"}})["label_assistant"]["provider"],
+        self.assertEqual(wc._normalize_assistant({"provider": "sam2_dynamic"})["provider"],
                          wc.PROVIDER_SAM2)
 
     def test_it_is_the_fourth_mode_and_has_its_own_provider(self):

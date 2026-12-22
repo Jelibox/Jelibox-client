@@ -1,7 +1,7 @@
 // Analyze Dataset: the numbers come from the server (utils/web/analysis.py), the charts are drawn here as SVG / divs.
 // The resize simulation is only calculated on the server; nothing is resized on disk.
 
-import { h, api, toast, dialog, notice, confirmBox, watchJob } from './ui.js';
+import { h, api, toast, dialog, notice, confirmBox, watchJob, currentTask } from './ui.js';
 
 const enc = encodeURIComponent;
 const NS = 'http://www.w3.org/2000/svg';
@@ -175,7 +175,7 @@ function sizeTab(v) {
 function imagesTab(v) {
   const res = v.resolutions.length
     ? bars(v.resolutions.map((r) => ({ label: r.label, value: r.count, tip: `${r.label}: ${r.count} image(s)` })))
-    : empty('No image sizes in the XML files');
+    : empty('No image sizes: the pictures could not be read');
   let perImage = empty('No labelled images yet');
   if (v.per_image.length) {
     const ymax = niceTicks(Math.max(1, ...v.per_image.map((p) => p.images))).slice(-1)[0] || 1;
@@ -240,7 +240,7 @@ function show(workspace, token, first) {
   const card = (title, value, note = '') => h('div', { class: 'acard' }, h('small', {}, title.toUpperCase()), h('b', {}, value), h('span', {}, note || ' '));
 
   function render() {
-    sub.textContent = `${v.images} images in ${v.datasets} dataset(s), read from the VOC XML files`;
+    sub.textContent = `${v.images} images in ${v.datasets} dataset(s), read from the ${currentTask() || 'detection'} labels`;
     mode.value = v.mode;
     limitIn.value = v.limit;
     simBtn.textContent = v.size ? `Simulating ${v.size} px` : 'Simulate';
@@ -322,7 +322,7 @@ function show(workspace, token, first) {
     if (!info) return;
     const where = v.size ? `measured at ${v.size} px, ${v.mode}` : 'measured in the original images';
     const ok = await confirmBox('Remove small objects',
-      `This will MODIFY the dataset of workspace "${workspace}": ${info.count} object(s) with a side under ${v.limit} px (${where}) will be permanently deleted from the annotation files (the Pascal VOC XML files and their YOLO labels). The images themselves are not touched. This cannot be undone.\n\nMake sure you have backed up the current dataset before continuing (Export Dataset can save a copy).\n\nDelete these objects now?`,
+      `This will MODIFY the dataset of workspace "${workspace}": ${info.count} object(s) with a side under ${v.limit} px (${where}) will be permanently deleted from the annotation files of this task (its YOLO labels). The images themselves are not touched. This cannot be undone.\n\nMake sure you have backed up the current dataset before continuing (Export Dataset can save a copy).\n\nDelete these objects now?`,
       'Delete objects', true);
     if (!ok) return;
     let started;

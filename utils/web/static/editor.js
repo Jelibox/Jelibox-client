@@ -18,7 +18,7 @@ export function openEditor(root, instance, env) {
   const S = {
     instance, images: [], annotated: new Set(), classes: [], idx: 0, name: null, img: null, imgVersion: 1,
     w: 0, h: 0, version: '0', bboxes: [], polygons: [], masks: [],
-    curClass: null, mode: 'bbox', force: false, maskMode: false,
+    curClass: null, mode: env.task === 'segmentation' ? 'polygon' : 'bbox', force: false, maskMode: false,
     selBox: null, selBoxes: new Set(), selPoly: null, selPt: null, preview: [], maskPts: [],
     hidden: new Set(), showText: true, undo: [], redo: [], prev: null, unreviewed: new Set(),
     view: { scale: 1, ox: 0, oy: 0 }, mouse: null, drag: null, space: false,
@@ -45,6 +45,7 @@ export function openEditor(root, instance, env) {
   const bUndo = hb('Undo', () => undo(), { title: 'Ctrl+Z' });
   const bRedo = hb('Redo', () => redo(), { title: 'Ctrl+Y or Ctrl+Shift+Z' });
   const bMode = hb('Mode', () => toggleMode(), { title: 'Switch between box and polygon (M)' });
+  bMode.hidden = env.task === 'detection';                 // Object Detection keeps boxes only: polygons are segmentation
   const bMask = hb('ZeroFill: OFF', () => toggleMask(), { title: 'Black out regions of the picture (written to the file when you leave it)' });
   const bClaude = hb('Claude', () => openChat(ed), { title: 'Ask Claude to annotate or check this dataset (runs the Claude Code that is signed in on the server)' });
   // locked while Claude Code is not installed / not signed in on the server
@@ -59,6 +60,7 @@ export function openEditor(root, instance, env) {
     h('button', { class: 'btn', title: 'Back to the workspaces (Esc)', onclick: () => leave() }, '⌂'),
     h('div', { class: 'brand' }, h('img', { src: '/static/jelibox.svg', alt: '' }),
       h('div', {}, h('b', {}, 'Jelibox'), h('small', { class: 'ed-title' }, instance))),
+    env.taskTitle ? h('span', { class: 'task-chip', title: 'The task you are annotating for' }, env.taskTitle) : null,
     hb('◀ Prev', () => step(-1), { title: 'A or ←' }), hb('Next ▶', () => step(1), { title: 'D or →' }),
     bUndo, bRedo, hb('Repeat', () => repeat(), { title: 'Copy the annotations of the previous picture here (E)' }),
     hb('Delete', () => deleteImage(), { cls: 'danger', title: 'Delete this picture and its annotations (Del)' }),
@@ -740,6 +742,7 @@ export function openEditor(root, instance, env) {
     }
   }
   function toggleMode() {
+    if (env.task === 'detection') { toast('Object Detection draws boxes. Polygons belong to Object Segmentation.'); return; }
     if (S.maskMode) toggleMask();
     S.mode = S.mode === 'bbox' ? 'polygon' : 'bbox';
     S.preview = []; clearSelection(); S.drag = null;
@@ -812,7 +815,7 @@ export function openEditor(root, instance, env) {
       return h('label', { class: 'ed-visrow' }, box, h('span', {}, c.name), h('b', { 'data-count': c.name }, '0'));
     }));
   }
-  // Picture list limited to a class: the server answers from the saved XML files, and the open picture is kept
+  // Picture list limited to a class: the server answers from the saved label files, and the open picture is kept
   // up to date from the screen (it may hold edits that are not saved yet).
   async function pickClassFilter() {
     S.classFilter = classFilter.value;

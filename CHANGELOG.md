@@ -9,6 +9,11 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
+### Changed
+
+- **Jelibox works by task now, like Roboflow.** After sign in you choose what to annotate: Object Detection or Object Segmentation (Pose and Image Classification are shown and come in a next version). The workspace list shows the workspaces of that task on top and the others below, with **Copy here** to give a workspace another task: its pictures are shared, never copied, and boxes / outlines are converted where that makes sense. Every task has its own annotations, classes, Label Assistant mode and trained model, so an export or a training never mixes two tasks. In Object Detection the editor draws boxes only.
+- **New storage: `annotations/<task>/<workspace>/` (YOLO labels) replaces `vocdataset/` and `YOLOdataset/`.** The first start after the update moves everything by itself (boxes -> Object Detection, polygons -> Object Segmentation, both -> both), with split tags, Claude's runs and trained models (`models/<workspace>/<task>/`). Every object is counted before and after; only when they match are the old folders zipped to `backup/annotations-v2.zip` and deleted. VOC and COCO stay as export formats.
+
 ## [2.2.0] - 2026-12-23
 
 ### Added

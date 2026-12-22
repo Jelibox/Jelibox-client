@@ -2,7 +2,7 @@
 Shared test plumbing.
 
 `isolated_workspace()` points EVERY path Jelibox uses (configs, datasetsInput,
-vocdataset, YOLOdataset, models, app settings) at a throw-away temp directory
+annotations, models, app settings) at a throw-away temp directory
 and creates a tiny real workspace - so integration tests exercise the real code
 without ever touching the user's data. It is idempotent: one workspace per test process.
 """
@@ -39,10 +39,9 @@ class Ctx:
         self.configs = os.path.join(root, "configs")
         self.datasets = os.path.join(root, "datasetsInput")
         self.instance_dir = os.path.join(self.datasets, INSTANCE)
-        self.model_dir = os.path.join(root, "models", WORKSPACE)
+        self.model_dir = os.path.join(root, "models", WORKSPACE, "detection")
         self.model_file = os.path.join(self.model_dir, "modelAssistant.pt")
-        self.voc = os.path.join(root, "vocdataset", WORKSPACE)
-        self.labels = os.path.join(root, "YOLOdataset", WORKSPACE, "labels")
+        self.labels = os.path.join(root, "annotations", "detection", WORKSPACE)
 
 
 def make_images(folder, count=3, size=(320, 240)):

@@ -68,7 +68,7 @@ class StreamBase(EditorBase):
             self.wait_for(lambda: not session.alive)
 
     def give_model(self):
-        touch(os.path.join(self.tmp, "models", "pets", "modelAssistant.pt"), b"weights")
+        touch(os.path.join(self.tmp, "models", "pets", "detection", "modelAssistant.pt"), b"weights")
 
     def wait_for(self, check, seconds=10):
         end = time.time() + seconds

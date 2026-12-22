@@ -248,12 +248,18 @@ def run_dataset_export(ws, job, req, parsed, downloads, user):
     if fmt == "yolo":                                           # read-only on the annotations: saving goes on meanwhile
         de.export_yolo(records, ws.labels, ws.name, ws.classes.get_classes(), target, train, valid, progress,
                        augment=augmenter, preprocess=use_pre, rng=rng, tags=tags)
-    elif fmt == "voc":
-        de.export_voc(records, ws.voc, ws.name, target, train, valid, progress, augment=augmenter,
-                      preprocess=use_pre, rng=rng, tags=tags)
-    else:
-        de.export_coco(records, ws.voc, ws.name, ws.classes.get_classes(), target, train, valid, progress,
-                       augment=augmenter, preprocess=use_pre, rng=rng, tags=tags)
+    else:                                                       # VOC / COCO read XML: made from the task's labels
+        job.progress(0, 0, "Reading the annotations ...")
+        xml_dir = de.labels_to_voc(records, ws.labels, ws.classes.get_classes(), target + ".xml")
+        try:
+            if fmt == "voc":
+                de.export_voc(records, xml_dir, ws.name, target, train, valid, progress, augment=augmenter,
+                              preprocess=use_pre, rng=rng, tags=tags)
+            else:
+                de.export_coco(records, xml_dir, ws.name, ws.classes.get_classes(), target, train, valid, progress,
+                               augment=augmenter, preprocess=use_pre, rng=rng, tags=tags)
+        finally:
+            shutil.rmtree(xml_dir, ignore_errors=True)
     extra = [note] if note else []
     if use_pre is not None:
         extra.append("Preprocessing: " + ", ".join(use_pre.describe()))
@@ -267,13 +273,13 @@ def run_dataset_export(ws, job, req, parsed, downloads, user):
 
 # ------------------------------------------------------------------ Export Model
 def model_info(ws):
-    path = os.path.join(ws.base_dir, "models", ws.name, "modelAssistant.pt")
+    path = os.path.join(ws.models, "modelAssistant.pt")
     return {"has_model": os.path.isfile(path), "model": os.path.relpath(path, ws.base_dir).replace("\\", "/"),
             "formats": [{"label": a, "id": b} for a, b in MODEL_FORMATS], "options": list(MODEL_OPTIONS)}
 
 
 def check_model_request(ws, req):
-    path = os.path.join(ws.base_dir, "models", ws.name, "modelAssistant.pt")
+    path = os.path.join(ws.models, "modelAssistant.pt")
     if not os.path.isfile(path):
         raise EditError("This workspace has no trained model yet. Train one first (the Train button).")
     if req.get("format") not in dict((b, a) for a, b in MODEL_FORMATS):

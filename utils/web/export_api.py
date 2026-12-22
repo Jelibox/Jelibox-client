@@ -18,7 +18,7 @@ from starlette.routing import Route
 
 from .. import app_settings, process_guard, workspace_counts
 from . import exporting
-from .editing import EditError, Workspace
+from .editing import EditError, Workspace, task_from
 from .training import Busy, NeedsConfirm
 
 
@@ -40,7 +40,7 @@ def routes(guard, jobs, base_dir, downloads, trainer):
         if error:
             return error
         try:
-            ws = await run_in_threadpool(Workspace, base_dir, request.path_params["instance"])
+            ws = await run_in_threadpool(Workspace, base_dir, request.path_params["instance"], task_from(request))
             result = await run_in_threadpool(work, ws, user)
         except NeedsConfirm as exc:
             return fail(str(exc), 409, needs_confirm={"title": exc.title, "message": str(exc)})
@@ -122,7 +122,7 @@ def routes(guard, jobs, base_dir, downloads, trainer):
 
     async def recount(request):
         def work(ws, user):
-            job = jobs.start("count", "Counting the pictures", user["name"], lambda job: workspace_counts.recount(ws.name))
+            job = jobs.start("count", "Counting the pictures", user["name"], lambda job: workspace_counts.recount(ws.name, ws.task))
             return JSONResponse(job.public(), status_code=202)
         return await call(request, work)
 
@@ -144,7 +144,7 @@ def routes(guard, jobs, base_dir, downloads, trainer):
                     workspace_counts.resplit(ws.name, train, valid, mix)
                 except ValueError as exc:
                     raise EditError(str(exc))
-                return workspace_counts.recount(ws.name)
+                return workspace_counts.recount(ws.name, ws.task)
             return JSONResponse(jobs.start("count", "Splitting the pictures", user["name"], run).public(), status_code=202)
         return await call(request, work)
 

@@ -30,8 +30,8 @@ class EditorBase(WebBase):
         workspace_config.set_classes("pets", ["cat", "dog"])
         self.signed_in()
         self.base = f"/api/ws/{INSTANCE}"
-        self.voc = os.path.join(self.tmp, "vocdataset", "pets")
-        self.labels = os.path.join(self.tmp, "YOLOdataset", "pets", "labels")
+        self.voc = None                                             # the 2.x XML folder: gone in 3.0
+        self.labels = os.path.join(self.tmp, "annotations", "detection", "pets")
 
     def save(self, name="a.png", bboxes=None, polygons=None, **extra):
         body = {"bboxes": bboxes or [], "polygons": polygons or [], **extra}
@@ -64,13 +64,6 @@ class OpenTests(EditorBase):
         workspace_config.set_classes("pets", [])
         self.assertEqual([c["name"] for c in self.client.get(self.base).json()["classes"]], ["Object"])
 
-    def test_missing_yolo_labels_are_made_from_the_xml_at_open(self):
-        self.save("a.png", bboxes=[[10, 20, 110, 120, "dog"]])
-        os.remove(os.path.join(self.labels, "a.txt"))
-        self.client.get(self.base)
-        with open(os.path.join(self.labels, "a.txt")) as f:
-            self.assertTrue(f.read().startswith("1 "))
-
     def test_unknown_datasets_and_no_session(self):
         for name in ("ghost-1", "pets-9", "..", "pets-1%2F..%2Fpets-1"):
             self.assertIn(self.client.get(f"/api/ws/{name}").status_code, (404, 405), name)
@@ -99,19 +92,37 @@ class ImageTests(EditorBase):
 
 
 class SaveTests(EditorBase):
-    def test_save_writes_voc_and_yolo_and_load_returns_them(self):
+    def test_detection_saves_boxes_and_a_polygon_becomes_its_box(self):
         res = self.save("a.png", bboxes=[[32, 24, 160, 120, "dog"]], polygons=[[[[10, 10], [100, 10], [100, 90]], "cat"]])
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual((res.json()["annotated"], res.json()["total"]), (1, 3))
-        self.assertTrue(os.path.isfile(os.path.join(self.voc, "a.xml")))
         with open(os.path.join(self.labels, "a.txt")) as f:
             lines = f.read().splitlines()
-        self.assertEqual(len(lines), 2)                                       # polygons present: segmentation format
-        self.assertTrue(lines[0].startswith("1 ") and lines[1].startswith("0 "))
+        self.assertEqual([len(l.split()) for l in lines], [5, 5])
         data = self.load("a.png")
         self.assertEqual((data["width"], data["height"]), (320, 240))
-        self.assertEqual(data["bboxes"], [[32, 24, 160, 120, "dog"]])
-        self.assertEqual(data["polygons"], [[[[10.0, 10.0], [100.0, 10.0], [100.0, 90.0]], "cat"]])
+        self.assertEqual(data["bboxes"], [[32, 24, 160, 120, "dog"], [10, 10, 100, 90, "cat"]])
+        self.assertEqual(data["polygons"], [])
+
+    def test_segmentation_keeps_polygons_a_box_becomes_four_points_and_detection_is_untouched(self):
+        from utils import workspace_config as wcfg
+        wcfg.add_task("pets", "segmentation", ["cat", "dog"])
+        seg = {**H, "X-Jelibox-Task": "segmentation"}
+        body = {"bboxes": [[32, 24, 160, 120, "dog"]], "polygons": [[[[10, 10], [100, 10], [100, 90]], "cat"]]}
+        self.assertEqual(self.client.put(f"{self.base}/annotations/a.png", json=body, headers=seg).status_code, 200)
+        data = self.client.get(f"{self.base}/annotations/a.png", headers=seg).json()
+        self.assertEqual(data["bboxes"], [])
+        self.assertEqual(data["polygons"], [[[[32, 24], [160, 24], [160, 120], [32, 120]], "dog"],
+                                            [[[10, 10], [100, 10], [100, 90]], "cat"]])
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp, "annotations", "segmentation", "pets", "a.txt")))
+        self.assertFalse(os.path.exists(os.path.join(self.labels, "a.txt")))
+        self.assertEqual(self.client.get(self.base, headers=seg).json()["task"], "segmentation")
+
+    def test_a_task_the_workspace_does_not_have_is_refused(self):
+        res = self.client.get(self.base, headers={"X-Jelibox-Task": "segmentation"})
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("Copy it to this task", res.json()["error"])
+        self.assertIn("not available", self.client.get(self.base, headers={"X-Jelibox-Task": "pose"}).json()["error"])
 
     def test_boxes_only_make_detection_lines(self):
         self.save("a.png", bboxes=[[0, 0, 160, 120, "cat"]])
@@ -122,13 +133,6 @@ class SaveTests(EditorBase):
         self.save("b.png")
         self.assertEqual(self.client.get(self.base).json()["annotated"], ["b.png"])
         self.assertEqual(open(os.path.join(self.labels, "b.txt")).read(), "")
-
-    def test_the_desktop_reads_what_the_web_wrote(self):
-        from utils import annotation_io as aio
-        import xml.etree.ElementTree as ET
-        self.save("a.png", bboxes=[[5, 6, 70, 80, "cat"]])
-        boxes, polygons = aio._parse_voc_objects(ET.parse(os.path.join(self.voc, "a.xml")).getroot())
-        self.assertEqual((boxes, polygons), ([[5, 6, 70, 80, "cat"]], []))
 
     def test_values_are_checked_before_anything_is_written(self):
         bad = [
@@ -146,7 +150,7 @@ class SaveTests(EditorBase):
             res = self.client.put(f"{self.base}/annotations/a.png", content=__import__("json").dumps(body).replace("NaN", "null"),
                                   headers={**H, "Content-Type": "application/json"})
             self.assertEqual(res.status_code, 400, body if len(str(body)) < 200 else "many")
-        self.assertEqual(os.listdir(self.voc), [])
+        self.assertEqual(os.listdir(self.labels), [])
 
     def test_boxes_are_kept_inside_the_picture_and_the_corners_sorted(self):
         self.save("a.png", bboxes=[[400, 300, -20, -10, "dog"], [10, 10, 10.2, 90, "cat"]])
@@ -160,10 +164,10 @@ class SaveTests(EditorBase):
         res = self.client.put(f"{self.base}/annotations/a.png", json={"bboxes": [], "polygons": []})
         self.assertEqual(res.status_code, 403)
 
-    def test_a_damaged_xml_is_reported_not_a_crash(self):
-        os.makedirs(self.voc, exist_ok=True)
-        with open(os.path.join(self.voc, "a.xml"), "w") as f:
-            f.write("<annotation><object>")
+    def test_a_damaged_label_is_reported_not_a_crash(self):
+        os.makedirs(self.labels, exist_ok=True)
+        with open(os.path.join(self.labels, "a.txt"), "wb") as f:
+            f.write(b"\xff\xfe\x00garbage")
         res = self.client.get(f"{self.base}/annotations/a.png")
         self.assertEqual(res.status_code, 400)
         self.assertIn("damaged", res.json()["error"])
@@ -216,7 +220,6 @@ class DeleteImageTests(EditorBase):
         self.assertEqual(res.json()["images"], ["b.png", "c.jpg"])
         self.assertEqual(res.json()["annotated"], [])
         self.assertFalse(os.path.exists(os.path.join(self.datasets, INSTANCE, "a.png")))
-        self.assertFalse(os.path.exists(os.path.join(self.voc, "a.xml")))
         self.assertFalse(os.path.exists(os.path.join(self.labels, "a.txt")))
         self.assertTrue(os.path.exists(os.path.join(self.datasets, INSTANCE, "note.txt")))     # not ours: untouched
 
@@ -265,20 +268,53 @@ class ClassTests(EditorBase):
         self.assertIn("Unknown class", res.json()["error"])
 
 
-class SharedFilesTests(EditorBase):
-    def test_annotation_io_writes_exactly_what_the_desktop_function_writes(self):
-        from utils import annotation_io as aio
-        boxes, polys = [[1, 2, 30, 40, "cat"]], [[[(5.0, 5.0), (50.0, 5.0), (50.0, 50.0)], "dog"]]
-        a, b = os.path.join(self.tmp, "x"), os.path.join(self.tmp, "y")
-        for folder in (a, b):
-            os.makedirs(folder)
-        aio.write_annotations(a, a, "p.png", (240, 320, 3), boxes, polys, ["cat", "dog"])
-        with open(os.path.join(a, "p.xml")) as f:
-            xml = f.read()
-        self.assertIn("<name>cat</name>", xml)
-        self.assertIn("<type>polygon</type>", xml)
-        self.assertEqual(open(os.path.join(a, "p.txt")).read().count(chr(10)), 1)
+class TaskTests(EditorBase):
+    def test_the_tasks_and_the_workspaces_that_have_them_are_listed(self):
+        tasks = self.client.get("/api/tasks").json()["tasks"]
+        self.assertEqual([(t["id"], t["ready"]) for t in tasks],
+                         [("detection", True), ("segmentation", True), ("pose", False), ("classification", False)])
+        rows = self.client.get("/api/workspaces").json()["workspaces"]
+        self.assertEqual([(r["name"], r["tasks"]) for r in rows], [("pets", ["detection"])])
 
+    def test_copy_to_a_task_converts_the_boxes_and_keeps_the_classes(self):
+        self.save("a.png", bboxes=[[32, 24, 160, 120, "dog"]])
+        res = self.client.post("/api/workspaces/pets/tasks", json={"task": "segmentation"}, headers=H)
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual((res.json()["labels"], res.json()["classes"]), (1, ["cat", "dog"]))
+        seg = {**H, "X-Jelibox-Task": "segmentation"}
+        data = self.client.get(f"{self.base}/annotations/a.png", headers=seg).json()
+        self.assertEqual(data["polygons"], [[[[32, 24], [160, 24], [160, 120], [32, 120]], "dog"]])
+        self.assertEqual(self.client.post("/api/workspaces/pets/tasks", json={"task": "segmentation"}, headers=H).status_code, 400)
+        self.assertEqual(self.client.post("/api/workspaces/pets/tasks", json={"task": "pose"}, headers=H).status_code, 400)
+        self.assertEqual(self.client.post("/api/workspaces/ghost/tasks", json={"task": "segmentation"}, headers=H).status_code, 400)
+
+    def test_every_task_has_its_own_label_assistant_mode(self):
+        seg = {**H, "X-Jelibox-Task": "segmentation"}
+        self.client.put("/api/mode", json={"mode": "sam2_dynamic"}, headers=seg)
+        self.assertEqual(self.client.get("/api/mode", headers=seg).json()["mode"], "sam2_dynamic")
+        self.assertEqual(self.client.get("/api/mode").json()["mode"], "yolo_world")
+
+    def test_claude_addresses_a_task_in_the_dataset_name(self):
+        from utils.web.editing import Workspace
+        ws = Workspace(self.tmp, INSTANCE + "@detection")
+        self.assertEqual((ws.instance, ws.task), (INSTANCE, "detection"))
+
+
+class LabelFormatTests(unittest.TestCase):
+    def test_task_lines_parse_back_and_convert_between_tasks(self):
+        from utils import annotation_io as aio
+        boxes, polys = [[-10, 20, 160, 400, "cat"]], [[[(32.0, 24.0), (160.0, 24.0), (96.0, 120.0)], "dog"]]
+        det = aio.task_lines("detection", boxes, polys, ["cat", "dog"], 320, 240)
+        self.assertEqual(det, ["0 0.250000 0.541667 0.500000 0.916667",          # the corners clamped first
+                               "1 0.300000 0.300000 0.400000 0.400000"])        # the polygon's box
+        seg = aio.task_lines("segmentation", boxes, polys, ["cat", "dog"], 320, 240)
+        self.assertEqual([len(l.split()) for l in seg], [9, 7])
+        self.assertEqual(aio.parse_yolo("\n".join(seg), ["cat", "dog"], 320, 240)[1][1],
+                         [[[32.0, 24.0], [160.0, 24.0], [96.0, 120.0]], "dog"])
+        self.assertEqual(aio.convert_label_text(seg[1], "detection"), det[1])
+        self.assertEqual(aio.convert_label_text("1 0.5 0.5 0.2 0.4", "segmentation"),
+                         "1 0.400000 0.300000 0.600000 0.300000 0.600000 0.700000 0.400000 0.700000")
+        self.assertEqual(aio.parse_yolo("9 0.5 0.5 0.1 0.1\nx y\n0 0.5 0.5 0.1", ["cat"], 100, 100), ([], []))
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,7 +11,7 @@ from tests.unit.test_web_training import TrainBase
 class TagBase(TrainBase):
     def splits(self):
         from utils import split_tags
-        return split_tags.Tags(os.path.join(self.tmp, "YOLOdataset", "pets", "splits.json"))
+        return split_tags.Tags(os.path.join(self.tmp, "annotations", "splits", "pets" + ".json"))
 
     def tag(self, name, tag, **extra):
         return self.client.put(f"{self.base}/tag/{name}", json={"tag": tag, **extra}, headers=H)
@@ -131,7 +131,7 @@ class TrainWindowTests(TagBase):
         self.assertEqual(res.status_code, 200, res.text)
         self.wait_end()
         job = self.job_file("yolo_run")
-        self.assertEqual(job["splits_file"], os.path.join(self.tmp, "YOLOdataset", "pets", "splits.json"))
+        self.assertEqual(job["splits_file"], os.path.join(self.tmp, "annotations", "splits", "pets" + ".json"))
 
 
 if __name__ == "__main__":

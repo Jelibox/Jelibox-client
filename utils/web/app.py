@@ -16,8 +16,11 @@ from starlette.staticfiles import StaticFiles
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from .. import assistant_modes, workspace_counts, workspace_manager
+from .. import assistant_modes, tasks, workspace_counts, workspace_manager
+from .. import workspace_config as wcfg
 from . import agent_api, analysis_api, chat_api, assistant_api, editor_api, export_api, stream_api, sysmon, workspaces_api
+from .editing import task_from
+from .workspaces_api import change_lock
 from .exporting import Downloads
 from .streaming import Streams
 from .training import TrainingManager
@@ -188,7 +191,7 @@ def create_app(users_path=None, base_dir=BASE_DIR):
         for name, instances in workspace_manager.list_workspaces().items():
             stats = workspace_counts.get_or_empty(name)
             rows.append({
-                "name": name, "images": stats["images"], "counted": stats["counted"],
+                "name": name, "images": stats["images"], "counted": stats["counted"], "tasks": wcfg.tasks_of(name),
                 "instances": [{"name": inst, "images": workspace_counts.instance_images(name, inst)}
                               for inst in instances],
             })
@@ -208,21 +211,48 @@ def create_app(users_path=None, base_dir=BASE_DIR):
         return JSONResponse({"workspaces": await run_in_threadpool(workspace_rows)})
 
     # ---------------------------------------------------------------- modes
-    def modes_payload():
-        return {"mode": assistant_modes.get_mode(),
+    def modes_payload(task):
+        return {"mode": assistant_modes.get_mode(task), "task": task,
                 "modes": [{"id": m[0], "title": m[1], "summary": m[2], "needs": m[3]} for m in assistant_modes.MODES]}
 
     async def modes(request):
         user, error = guard(request)
         if error:
             return error
+        task = task_from(request) or tasks.DEFAULT
+        if not tasks.valid(task):
+            return fail("Unknown task.")
         if request.method == "PUT":
             data = await body_of(request)
             try:
-                assistant_modes.set_mode(str(data.get("mode", "")))
+                assistant_modes.set_mode(str(data.get("mode", "")), task)
             except ValueError as exc:
                 return fail(str(exc))
-        return JSONResponse(modes_payload())
+        return JSONResponse(modes_payload(task))
+
+    # ---------------------------------------------------------------- tasks
+    async def task_list(request):
+        user, error = guard(request)
+        if error:
+            return error
+        return JSONResponse({"tasks": [{"id": t, "title": title, "color": color, "ready": ready}
+                                       for t, title, color, ready in tasks.TASKS]})
+
+    async def copy_task(request):
+        user, error = guard(request)
+        if error:
+            return error
+        data = await body_of(request)
+        task = str(data.get("task", ""))
+        if task not in tasks.READY:
+            return fail("That task is not available in this version.")
+        name = request.path_params["name"]
+        try:
+            with change_lock:
+                result = await run_in_threadpool(workspace_manager.copy_to_task, name, task, data.get("source"))
+        except ValueError as exc:
+            return fail(str(exc))
+        return JSONResponse(result)
 
     # ---------------------------------------------------------------- page
     async def index(request):
@@ -253,6 +283,8 @@ def create_app(users_path=None, base_dir=BASE_DIR):
         Route("/api/workspaces", workspaces),
         Route("/api/workspaces/recount", recount, methods=["POST"]),
         Route("/api/mode", modes, methods=["GET", "PUT"]),
+        Route("/api/tasks", task_list),
+        Route("/api/workspaces/{name}/tasks", copy_task, methods=["POST"]),
         *workspaces_api.routes(guard, jobs, uploads, base_dir),
         *analysis_api.routes(guard, jobs, base_dir),
         *editor_api.routes(guard, base_dir),

@@ -2,15 +2,14 @@
 Dataset analysis (the numbers behind the Analyze Dataset dashboard). No matplotlib / Tk here, so it can be tested
 anywhere and the window can import it cheaply.
 
-Everything is read from the workspace's VOC XML files (vocdataset/<workspace>/*.xml): the image size is in the file,
-so no image is ever opened. A polygon counts through its bounding box. Resizing is only calculated: `view(...)`
+Everything is read from the YOLO labels of one task (annotations/<task>/<workspace>/*.txt); the size of a labelled
+image comes from its file header (the pixels are never decoded). A polygon counts through its bounding box. Resizing is only calculated: `view(...)`
 turns every object's width / height into what it would be after the image is resized to the model's input size.
 
 Letterbox (what Ultralytics does): scale = size / longest side, the rest is padded.
 Stretch: the image is squeezed to size x size, so width and height scale separately.
 """
 import os
-import xml.etree.ElementTree as ET
 from collections import Counter
 
 SMALL_LIMIT = 32                      # px: an object with a side below this is flagged
@@ -24,15 +23,18 @@ class Analysis:
         self.instances = []           # [{"name", "images", "labelled"}]
         self.n_images = 0
         self.n_labelled = 0           # images with at least one object
-        self.n_xml = 0
-        self.n_unmatched_xml = 0      # annotation files without an image in the workspace
-        self.n_no_size = 0            # annotation files that carry no image size
+        self.n_xml = 0                # label files read
+        self.n_unmatched_xml = 0      # label files without an image in the workspace
+        self.n_no_size = 0            # labels whose image could not be read (no size)
+        self.labels_dir, self.task, self.names = "", "", []   # where the labels are, the task and its class list
+        self.sizes = {}               # label file -> (image width, image height)
         self.classes = []             # names, most objects first
         self.cls = []                 # per object: class name
         self.w, self.h = [], []       # per object: width / height in the original image (px)
         self.iw, self.ih = [], []     # per object: size of its image (0 when the file has none)
         self.kind = []                # per object: "bbox" | "polygon"
-        self.src = []                 # per object: the XML file it came from
+        self.box = []                 # per object: x1, y1, x2, y2 in the original image (a polygon's bounding box)
+        self.src = []                 # per object: the label file it came from
         self.inst = []                # per object: the dataset (instance) its picture is in
         self.folders = {}             # instance name -> picture folder
         self.image_sizes = Counter()  # (width, height) -> annotated images
@@ -51,105 +53,85 @@ class Analysis:
         return [(name, counts[name]) for name in self.classes]
 
 
-def _num(node, tag):
-    try:
-        return float(node.findtext(tag))
-    except (TypeError, ValueError):
-        return None
-
-
-def _object_geometry(obj):
-    """(class, kind, width, height) of one VOC <object> (a polygon through its bounding box), or None."""
-    found = _object_extent(obj)
-    return None if found is None else (found[0], found[1], found[4] - found[2], found[5] - found[3])
-
-
-def _object_extent(obj):
-    """(class, kind, xmin, ymin, xmax, ymax) of one VOC <object> (a polygon through its bounding box), or None."""
-    name = (obj.findtext("name") or "").strip()
-    box = obj.find("bndbox")
-    poly = obj.find("polygon")
-    if box is not None:
-        vals = [_num(box, t) for t in ("xmin", "ymin", "xmax", "ymax")]
-        if None in vals:
-            return None
-        xs, ys, kind = (vals[0], vals[2]), (vals[1], vals[3]), "bbox"
-    elif poly is not None:
-        pts = [(_num(p, "x"), _num(p, "y")) for p in poly.findall("point")]
-        pts = [p for p in pts if None not in p]
-        if len(pts) < 3:
-            return None
-        xs, ys, kind = [p[0] for p in pts], [p[1] for p in pts], "polygon"
-    else:
-        return None
-    x1, y1, x2, y2 = min(xs), min(ys), max(xs), max(ys)
-    return (name, kind, x1, y1, x2, y2) if name and x2 - x1 > 0 and y2 - y1 > 0 else None
-
-
-def read_xml(path):
-    """(image width, image height, [(class, kind, width, height)]); sizes are 0 when the file has none.
-    None when the file cannot be parsed."""
-    try:
-        root = ET.parse(path).getroot()
-    except (ET.ParseError, OSError):
-        return None
-    size = root.find("size")
-    iw = (_num(size, "width") or 0) if size is not None else 0
-    ih = (_num(size, "height") or 0) if size is not None else 0
-    objects = [g for g in (_object_geometry(obj) for obj in root.iter("object")) if g]
-    return iw, ih, objects
-
-
 def _image_names(folder):
+    """{base name: picture path} of a folder."""
     from .workspace_manager import IMAGE_EXTENSIONS
     try:
-        return {os.path.splitext(f)[0] for f in os.listdir(folder) if f.lower().endswith(IMAGE_EXTENSIONS)}
+        return {os.path.splitext(f)[0]: os.path.join(folder, f) for f in os.listdir(folder)
+                if f.lower().endswith(IMAGE_EXTENSIONS)}
     except OSError:
-        return set()
+        return {}
 
 
-def analyze(workspace, instance_folders, voc_dir, progress_cb=None):
-    """Analysis of one workspace. `instance_folders` = {instance name: image folder}, `voc_dir` = its XML folder.
-    progress_cb(done, total, label), if given, is called while the files are read."""
+def read_label(path, image_path, classes):
+    """(image width, image height, [(class, kind, x1, y1, x2, y2)]) of a YOLO label; sizes are 0 when the image cannot
+    be read (then no object either: a YOLO label means nothing without the size). None when the file is unreadable."""
+    from .annotation_io import image_size, parse_yolo
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError):
+        return None
+    size = image_size(image_path)
+    if not size:
+        return 0, 0, []
+    iw, ih = size
+    boxes, polygons = parse_yolo(text, classes, iw, ih)
+    objects = [(cls, "bbox", x1, y1, x2, y2) for x1, y1, x2, y2, cls in boxes]
+    for pts, cls in polygons:
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        objects.append((cls, "polygon", min(xs), min(ys), max(xs), max(ys)))
+    return iw, ih, [o for o in objects if o[4] > o[2] and o[5] > o[3]]
+
+
+def analyze(workspace, instance_folders, labels_dir, classes, task="", progress_cb=None):
+    """Analysis of one task of a workspace. `instance_folders` = {instance name: image folder}, `labels_dir` = the
+    task's label folder, `classes` = its class list. progress_cb(done, total, label) is called while files are read."""
     data = Analysis(workspace)
     data.folders = dict(instance_folders)
-    owner = {}                                        # image base name -> instance
+    data.labels_dir, data.task, data.names = labels_dir, task, list(classes)
+    owner = {}                                        # image base name -> (instance, picture path)
     if progress_cb:
         progress_cb(0, 1, "Counting images...")
     for name, folder in instance_folders.items():
         stems = _image_names(folder)
         data.instances.append({"name": name, "images": len(stems), "labelled": 0})
         data.n_images += len(stems)
-        for stem in stems:
-            owner.setdefault(stem, data.instances[-1])
-    xmls = sorted(f for f in os.listdir(voc_dir) if f.lower().endswith(".xml")) if os.path.isdir(voc_dir) else []
-    total = len(xmls)
-    for i, fname in enumerate(xmls):
+        for stem, path in stems.items():
+            owner.setdefault(stem, (data.instances[-1], path))
+    labels = sorted(f for f in os.listdir(labels_dir) if f.endswith(".txt")) if os.path.isdir(labels_dir) else []
+    total = len(labels)
+    for i, fname in enumerate(labels):
         if progress_cb and i % 25 == 0:
             progress_cb(i, total, f"Reading annotations... {i}/{total}")
-        parsed = read_xml(os.path.join(voc_dir, fname))
+        found = owner.get(os.path.splitext(fname)[0])
+        if found is None:
+            data.n_xml += 1
+            data.n_unmatched_xml += 1
+            continue
+        instance, image_path = found
+        parsed = read_label(os.path.join(labels_dir, fname), image_path, data.names)
         if parsed is None:
             continue
         data.n_xml += 1
         iw, ih, objects = parsed
-        instance = owner.get(os.path.splitext(fname)[0])
-        if instance is None:
-            data.n_unmatched_xml += 1
-            continue
         if not (iw > 0 and ih > 0):
             iw = ih = 0
             data.n_no_size += 1
         else:
             data.image_sizes[(int(iw), int(ih))] += 1
+            data.sizes[os.path.join(labels_dir, fname)] = (iw, ih)
         if not objects:
             continue
         instance["labelled"] += 1
         data.n_labelled += 1
         data.per_image.append(len(objects))
-        for cls, kind, w, h in objects:
+        for cls, kind, x1, y1, x2, y2 in objects:
+            w, h = x2 - x1, y2 - y1
+            data.box.append((x1, y1, x2, y2))
             data.cls.append(cls)
             data.kind.append(kind)
-            data.src.append(os.path.join(voc_dir, fname))
+            data.src.append(os.path.join(labels_dir, fname))
             data.inst.append(instance["name"])
             data.w.append(w)
             data.h.append(h)
@@ -159,17 +141,6 @@ def analyze(workspace, instance_folders, voc_dir, progress_cb=None):
     if progress_cb:
         progress_cb(total, total, f"Reading annotations... {total}/{total}")
     return data
-
-
-def analyze_workspace(workspace, progress_cb=None):
-    from . import workspace_manager as wm
-    folders = {i: wm.instance_path(i) for i in wm.list_workspaces().get(workspace, [])}
-    return analyze(workspace, folders, os.path.join(wm.BASE_DIR, "vocdataset", workspace), progress_cb)
-
-
-def yolo_dir_for(workspace):
-    from . import workspace_manager as wm
-    return os.path.join(wm.BASE_DIR, "YOLOdataset", workspace, "labels")
 
 
 def view(data, size=None, mode=LETTERBOX):
@@ -252,7 +223,7 @@ def _scale_for(iw, ih, size, mode):
 
 
 def small_sources(data, size=None, mode=LETTERBOX, limit=SMALL_LIMIT):
-    """The XML files that hold at least one object with a side under `limit` in this view (original sizes, or after
+    """The label files that hold at least one object with a side under `limit` in this view (original sizes, or after
     the calculated resize to `size`)."""
     import numpy as np
     w, h = np.array(data.w, float), np.array(data.h, float)
@@ -320,65 +291,48 @@ def examples(data, size=None, mode=LETTERBOX, limit=SMALL_LIMIT, count=6, seed=0
             pool = [pool[int(round(k))] for k in np.linspace(0, len(pool) - 1, count)]
     items = []
     for i in pool:
-        src = data.src[i]
-        first = data.src.index(src)
-        try:
-            root = ET.parse(src).getroot()
-        except (ET.ParseError, OSError):
+        picture = _picture_file(data, data.inst[i], data.src[i])
+        if picture is None:
             continue
-        extents = [e for e in (_object_extent(o) for o in root.iter("object")) if e]
-        k = i - first
-        picture = _picture_file(data, data.inst[i], src)
-        if k >= len(extents) or picture is None:
-            continue
-        name, kind, x1, y1, x2, y2 = extents[k]
-        items.append({"dataset": data.inst[i], "picture": picture, "class": name, "kind": kind,
+        x1, y1, x2, y2 = data.box[i]
+        items.append({"dataset": data.inst[i], "picture": picture, "class": data.cls[i], "kind": data.kind[i],
                       "box": [x1, y1, x2, y2], "image": [data.iw[i], data.ih[i]],
                       "original": [data.w[i], data.h[i]],
                       "viewed": [data.w[i] * float(sx[i]), data.h[i] * float(sy[i])]})
     return {"flagged": bool(flagged), "total": len(flagged) if flagged else len(order), "items": items}
 
 
-def remove_small(data, yolo_dir, classes, size=None, mode=LETTERBOX, limit=SMALL_LIMIT, progress_cb=None):
-    """Delete from the dataset every object with a side under `limit` in this view. Each affected XML is rewritten
-    without those objects and its YOLO label is written again from what is left (with `classes` = the workspace's
-    class list). Images are never touched. Returns {"objects", "files", "emptied"} (emptied = images left with no
-    object at all)."""
-    from .annotation_io import prettify_xml, _parse_voc_objects, _parse_voc_size, _yolo_lines_from_annotations
+def remove_small(data, size=None, mode=LETTERBOX, limit=SMALL_LIMIT, progress_cb=None):
+    """Delete from the dataset every object with a side under `limit` in this view: each affected label of the
+    analysed task is written again without them (with the class list the analysis read it with). Images are never
+    touched. Returns {"objects", "files", "emptied"} (emptied = images left with no object at all)."""
+    from .annotation_io import parse_yolo, write_label
     files = small_sources(data, size, mode, limit)
     removed = changed = emptied = 0
     for i, path in enumerate(files, start=1):
         if progress_cb:
             progress_cb(i - 1, len(files), f"Removing objects... {i}/{len(files)}")
-        try:
-            root = ET.parse(path).getroot()
-        except (ET.ParseError, OSError):
-            continue
-        shape = _parse_voc_size(root)                                   # (height, width) or None
-        ih, iw = shape if shape else (0, 0)
+        iw, ih = data.sizes.get(path, (0, 0))
         scale = _scale_for(iw, ih, size, mode)
-        if scale is None:
+        if scale is None or not iw:
             continue
-        gone = 0
-        for obj in list(root.findall("object")):
-            geometry = _object_geometry(obj)
-            if geometry and min(geometry[2] * scale[0], geometry[3] * scale[1]) < limit:
-                root.remove(obj)
-                gone += 1
+        try:
+            with open(path, encoding="utf-8") as f:
+                boxes, polygons = parse_yolo(f.read(), data.names, iw, ih)
+        except (OSError, UnicodeDecodeError):
+            continue
+        small = lambda w, h: min(w * scale[0], h * scale[1]) < limit
+        kept_boxes = [b for b in boxes if not small(b[2] - b[0], b[3] - b[1])]
+        kept_polys = [p for p in polygons
+                      if not small(max(q[0] for q in p[0]) - min(q[0] for q in p[0]),
+                                   max(q[1] for q in p[0]) - min(q[1] for q in p[0]))]
+        gone = len(boxes) + len(polygons) - len(kept_boxes) - len(kept_polys)
         if not gone:
             continue
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(prettify_xml(root))
-        if shape:                                                       # a YOLO label needs the image size
-            boxes, polygons = _parse_voc_objects(root)
-            base = os.path.splitext(os.path.basename(path))[0]
-            lines = _yolo_lines_from_annotations(boxes, polygons, list(classes), iw, ih)
-            os.makedirs(yolo_dir, exist_ok=True)
-            with open(os.path.join(yolo_dir, base + ".txt"), "w", encoding="utf-8") as f:
-                f.write("\n".join(lines))
+        write_label(os.path.dirname(path), os.path.basename(path), data.task, iw, ih, kept_boxes, kept_polys, data.names)
         removed += gone
         changed += 1
-        if not root.findall("object"):
+        if not kept_boxes and not kept_polys:
             emptied += 1
     if progress_cb:
         progress_cb(len(files), len(files), "Done")

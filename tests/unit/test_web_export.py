@@ -199,7 +199,7 @@ class DownloadTests(ExportBase):
 
 class ModelExportTests(ExportBase):
     def put_model(self):
-        folder = os.path.join(self.tmp, "models", "pets")
+        folder = os.path.join(self.tmp, "models", "pets", "detection")
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, "modelAssistant.pt"), "wb") as f:
             f.write(b"model")
@@ -239,7 +239,7 @@ class ModelExportTests(ExportBase):
         self.assertEqual(job["result"]["name"], "pets.pt")
         dl = self.client.get(f"/api/downloads/{job['result']['download']}")
         self.assertEqual((dl.status_code, dl.content), (200, b"model"))
-        self.assertTrue(os.path.isfile(os.path.join(self.tmp, "models", "pets", "modelAssistant.pt")))
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp, "models", "pets", "detection", "modelAssistant.pt")))
 
     def test_a_failed_export_is_the_job_message(self):
         self.put_model()

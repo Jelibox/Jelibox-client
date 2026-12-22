@@ -82,6 +82,11 @@ class Run:
                 "seconds": round(time.time() - self.started, 1), "total_epochs": self.total_epochs}
 
 
+def _model_task(ws):
+    """Ultralytics' kind of model for the task of a workspace."""
+    return "seg" if ws.task == "segmentation" else "detect"
+
+
 class TrainingManager:
     def __init__(self, base_dir, command=None):
         self.base_dir = base_dir
@@ -101,11 +106,12 @@ class TrainingManager:
         return None if self._gpu == "unknown" else self._gpu
 
     def info(self, ws, polygon=False):
-        counts = workspace_counts.get_or_empty(ws.name)
-        task = "seg" if polygon else "detect"
-        model_path = os.path.join(ws.base_dir, "models", ws.name, MODEL_FILE)
+        """`polygon` is what a 2.x page sent; the task of the workspace decides now (segmentation -> -seg models)."""
+        counts = workspace_counts.get_or_empty(ws.name, ws.task)
+        task = _model_task(ws)
+        model_path = os.path.join(ws.models, MODEL_FILE)
         classes = ws.classes.get_classes()
-        run_dir = os.path.join(ws.base_dir, "models", ws.name, "yolo_run")
+        run_dir = os.path.join(ws.models, "yolo_run")
         alive = self.is_running() or bool(process_guard.running_training(self.base_dir))
         resume = run_state.describe(run_dir, alive)
         if resume and resume["classes"] and resume["classes"] != classes:
@@ -122,7 +128,7 @@ class TrainingManager:
             "workspace": ws.name, "task": task, "classes": classes, "counts": counts, "min_labelled": MIN_LABELLED,
             "tag_counts": workspace_counts.tags_of(ws.name).counts(),
             "has_model": os.path.isfile(model_path),
-            "has_head": os.path.isfile(os.path.join(ws.base_dir, "models", ws.name, HEAD_FILE)),
+            "has_head": os.path.isfile(os.path.join(ws.models, HEAD_FILE)),
             "defaults": {"base": DEFAULT_YOLO[task], "detector": DEFAULT_WEIGHTS, "imgsz": 640,
                          "head_size": list(DEFAULT_IMGSZ), "epochs": 50, "batch": 16, "lr": 0.001},
             "stock": {"yolo": STOCK_YOLO[task], "detector": STOCK_WEIGHTS},
@@ -151,10 +157,10 @@ class TrainingManager:
         kind = req.get("kind")
         if kind not in ("yolo", "head"):
             raise EditError("Choose the training type.")
-        task = "seg" if req.get("polygon") else "detect"
-        model_folder = os.path.join(ws.base_dir, "models", ws.name)
+        task = _model_task(ws)
+        model_folder = ws.models
         model_path = os.path.join(model_folder, MODEL_FILE)
-        counts = workspace_counts.get_or_empty(ws.name)
+        counts = workspace_counts.get_or_empty(ws.name, ws.task)
         if counts.get("counted") and counts["labelled"] < MIN_LABELLED:
             raise EditError(f"Only {counts['labelled']} images have labels. At least {MIN_LABELLED} are needed.")
         if kind == "yolo" and req.get("resume"):
@@ -247,7 +253,7 @@ class TrainingManager:
         if hours:
             job["pause_after_hours"] = hours
         return self._launch(ws, "yolo", user, job, run_dir, model_folder, model_path,
-                            "seg" if req.get("polygon") else "detect", int(state["epochs"]), model_path)
+                            _model_task(ws), int(state["epochs"]), model_path)
 
     @staticmethod
     def _hours(req):
@@ -302,7 +308,7 @@ class TrainingManager:
                                f"github.com (Ultralytics' model files) into\n{yolo_train_job.STOCK_DIR}\n\n"
                                f"Download it when the training starts?")
         config = exporting.build_augment(req.get("augment"))
-        counts = workspace_counts.get_or_empty(ws.name)
+        counts = workspace_counts.get_or_empty(ws.name, ws.task)
         run_dir = os.path.join(model_folder, "yolo_run")
         job = build_yolo_job(images_folders=folders, labels_folder=ws.labels, classes=ws.classes.get_classes(),
                              init_weights=model_path if resume else base, imgsz=size, epochs=epochs, batch=batch, lr=lr,
@@ -365,7 +371,7 @@ class TrainingManager:
     def checkpoint_bundle(self, ws, scratch):
         """The folder to carry to another session (see model_bundle), made inside `scratch`."""
         try:
-            return model_bundle.build(os.path.join(ws.base_dir, "models", ws.name), ws.name, scratch)
+            return model_bundle.build(ws.models, ws.name, scratch)
         except ValueError as exc:
             raise EditError(str(exc))
 

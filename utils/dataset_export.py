@@ -50,6 +50,24 @@ def find_workspace_images(datasets_root, workspace, image_exts):
     return records
 
 
+def labels_to_voc(records, labels_dir, classes, out_dir):
+    """VOC XML (Jelibox's schema) of every labelled picture, built from one task's YOLO labels into `out_dir`: what
+    export_voc / export_coco read. Pictures without a label or whose size cannot be read get no XML."""
+    from .annotation_io import build_voc_xml, image_size, prettify_xml, read_label
+    os.makedirs(out_dir, exist_ok=True)
+    for record in records:
+        size = image_size(record['source'])
+        if not size:
+            continue
+        found = read_label(labels_dir, record['filename'], list(classes), *size)
+        if found is None:
+            continue
+        boxes, polygons = found
+        with open(os.path.join(out_dir, record['base'] + '.xml'), 'w', encoding='utf-8') as f:
+            f.write(prettify_xml(build_voc_xml(record['filename'], (size[1], size[0], 3), boxes, polygons)))
+    return out_dir
+
+
 def read_coco_annotations(xml_path, image_width, image_height, categories):
     """Convert Jelibox VOC objects into COCO annotation dictionaries."""
     annotations = []

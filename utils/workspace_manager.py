@@ -15,7 +15,7 @@ instance folder has been chosen.
 import os
 import shutil
 
-from . import workspace_config
+from . import tasks, workspace_config
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DATASETS_ROOT = os.path.join(BASE_DIR, "datasetsInput")
@@ -132,9 +132,14 @@ def parse_classes_input(text):
     return names
 
 
-def existing_classes_for_workspace(workspace_name):
-    """Class list from configs/<workspace_name>.json if it exists, else None."""
-    return workspace_config.get_classes(workspace_name)
+def existing_classes_for_workspace(workspace_name, task=tasks.DEFAULT):
+    """Class list of a task from configs/<workspace_name>.json, else None."""
+    return workspace_config.get_classes(workspace_name, task)
+
+
+def _label_folders(workspace_name):
+    """The label folder of every task (whether the workspace has it or not)."""
+    return [tasks.labels_dir(BASE_DIR, t, workspace_name) for t in tasks.IDS]
 
 
 def next_instance_name(workspace_name):
@@ -149,25 +154,18 @@ def next_instance_name(workspace_name):
 
 
 def workspace_stats(workspace_name):
-    """Summary used for delete confirmations: instances, image count, and
-    how much shared annotation data (VOC XML / YOLO labels) exists."""
+    """Summary used for delete confirmations: instances, image count, and how many labels its tasks hold."""
     instances = list_workspaces().get(workspace_name, [])
     image_count = sum(count_images(inst) for inst in instances)
-
-    voc_dir = os.path.join(BASE_DIR, "vocdataset", workspace_name)
-    xml_count = (len([f for f in os.listdir(voc_dir) if f.lower().endswith('.xml')])
-                 if os.path.isdir(voc_dir) else 0)
-
-    yolo_dir = os.path.join(BASE_DIR, "YOLOdataset", workspace_name, "labels")
-    label_count = (len([f for f in os.listdir(yolo_dir) if f.lower().endswith('.txt')])
-                   if os.path.isdir(yolo_dir) else 0)
+    label_count = 0
+    for folder in _label_folders(workspace_name):
+        label_count += len([f for f in os.listdir(folder) if f.endswith('.txt')]) if os.path.isdir(folder) else 0
 
     return {
         'instances': instances,
         'image_count': image_count,
-        'xml_count': xml_count,
         'label_count': label_count,
-        'has_config': existing_classes_for_workspace(workspace_name) is not None,
+        'has_config': workspace_config.exists(workspace_name),
     }
 
 
@@ -205,10 +203,7 @@ def delete_instance(instance_name, progress_cb=None):
             other_basenames |= _image_basenames(instance_path(sibling))
     orphaned = own_basenames - other_basenames
 
-    voc_dir = os.path.join(BASE_DIR, "vocdataset", workspace_name)
-    yolo_dir = os.path.join(BASE_DIR, "YOLOdataset", workspace_name, "labels")
-
-    total = 1 + len(orphaned) * 2
+    total = 1 + len(orphaned)
     done = 0
 
     shutil.rmtree(folder)
@@ -216,27 +211,21 @@ def delete_instance(instance_name, progress_cb=None):
     if progress_cb:
         progress_cb(done, total, f"Removed {instance_name}")
 
+    folders = _label_folders(workspace_name)
     for base in sorted(orphaned):
-        xml_path = os.path.join(voc_dir, base + ".xml")
-        if os.path.exists(xml_path):
-            os.remove(xml_path)
+        for labels in folders:                               # the picture's label in every task
+            label_path = os.path.join(labels, base + ".txt")
+            if os.path.exists(label_path):
+                os.remove(label_path)
         done += 1
         if progress_cb:
             progress_cb(done, total, "Removing annotations...")
 
-        label_path = os.path.join(yolo_dir, base + ".txt")
-        if os.path.exists(label_path):
-            os.remove(label_path)
-        done += 1
-        if progress_cb:
-            progress_cb(done, total, "Removing YOLO labels...")
-
 
 def delete_workspace(workspace_name, progress_cb=None):
     """
-    Permanently delete an entire workspace: every datasetsInput instance,
-    all of its VOC XML annotations, all of its YOLO labels, and its class
-    config. Trained models and exported datasets are left untouched.
+    Permanently delete an entire workspace: every datasetsInput instance, the annotations of all its tasks (labels,
+    split tags, Claude's runs) and its config. Trained models are left untouched.
 
     progress_cb(done, total, label), if given, is called after each step.
     """
@@ -252,19 +241,19 @@ def delete_workspace(workspace_name, progress_cb=None):
         if progress_cb:
             progress_cb(done, total, f"Removed {inst}")
 
-    voc_dir = os.path.join(BASE_DIR, "vocdataset", workspace_name)
-    if os.path.isdir(voc_dir):
-        shutil.rmtree(voc_dir)
+    for folder in _label_folders(workspace_name) + [tasks.runs_dir(BASE_DIR, t, workspace_name) for t in tasks.IDS]:
+        if os.path.isdir(folder):
+            shutil.rmtree(folder)
     done += 1
     if progress_cb:
-        progress_cb(done, total, "Removed VOC annotations")
+        progress_cb(done, total, "Removed the annotations")
 
-    yolo_dir = os.path.join(BASE_DIR, "YOLOdataset", workspace_name)
-    if os.path.isdir(yolo_dir):
-        shutil.rmtree(yolo_dir)
+    splits = tasks.splits_path(BASE_DIR, workspace_name)
+    if os.path.exists(splits):
+        os.remove(splits)
     done += 1
     if progress_cb:
-        progress_cb(done, total, "Removed YOLO labels")
+        progress_cb(done, total, "Removed the split tags")
 
     workspace_config.delete(workspace_name)
     done += 1
@@ -318,3 +307,35 @@ def create_workspace_instance(workspace_name, source_folder, classes=None, progr
         workspace_config.set_classes(workspace_name, classes)
 
     return instance_name, len(files)
+
+
+def copy_to_task(workspace_name, task, source=None, progress_cb=None):
+    """Give a workspace another task (Copy to this task): no picture is copied, only its annotations are converted
+    when that makes sense (detection <-> segmentation), and the source task's classes and Label Assistant settings
+    come along. A workspace with no task yet starts from its 2.x classes. Returns {"task", "labels", "classes"}."""
+    from .annotation_io import convert_label_text
+    has = workspace_config.tasks_of(workspace_name)
+    if task in has:
+        raise ValueError(f"{workspace_name} already has {tasks.title(task)} annotations.")
+    if workspace_name not in list_workspaces():
+        raise ValueError("That workspace does not exist.")
+    source = source if source in has else (has[0] if has else None)
+    classes = workspace_config.get_classes(workspace_name, source) if source else workspace_config.legacy_classes(workspace_name)
+    assistant = workspace_config.get_assistant(workspace_name, source) if source else None
+    shapes = (tasks.DETECTION, tasks.SEGMENTATION)
+    written = 0
+    if source in shapes and task in shapes:
+        src = tasks.labels_dir(BASE_DIR, source, workspace_name)
+        dst = tasks.labels_dir(BASE_DIR, task, workspace_name)
+        os.makedirs(dst, exist_ok=True)
+        files = [f for f in os.listdir(src) if f.endswith(".txt")] if os.path.isdir(src) else []
+        for i, f in enumerate(files):
+            with open(os.path.join(src, f), encoding="utf-8") as fh:
+                text = convert_label_text(fh.read(), task)
+            with open(os.path.join(dst, f), "w", encoding="utf-8") as fh:
+                fh.write(text)
+            written += 1
+            if progress_cb and i % 50 == 0:
+                progress_cb(i, len(files), f"Converting annotations... {i}/{len(files)}")
+    workspace_config.add_task(workspace_name, task, classes or [], assistant)
+    return {"task": task, "labels": written, "classes": classes or []}

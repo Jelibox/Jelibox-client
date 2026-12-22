@@ -12,7 +12,7 @@ from utils.class_manager import ClassManager                  # noqa: E402
 class ClassManagerTests(unittest.TestCase):
     def setUp(self):
         self.ws = f"cm{self._testMethodName[-12:]}".replace("_", "")
-        self.cm = ClassManager(self.ws)
+        self.cm = ClassManager(self.ws, ctx.root)
 
     def tearDown(self):
         wc.delete(self.ws)
@@ -30,7 +30,7 @@ class ClassManagerTests(unittest.TestCase):
         for c in ("b", "a", "c"):
             self.cm.add_class(c)
         self.assertEqual(wc.get_classes(self.ws), ["b", "a", "c"])
-        self.assertEqual(ClassManager(self.ws).get_classes(), ["b", "a", "c"])
+        self.assertEqual(ClassManager(self.ws, ctx.root).get_classes(), ["b", "a", "c"])
 
     def test_class_colors_use_the_calm_palette_then_generate(self):
         for i in range(10):
@@ -42,16 +42,13 @@ class ClassManagerTests(unittest.TestCase):
             self.assertEqual(colors[i], (b, g, r), f"class {i} should be BGR of {hexc}")
         self.assertEqual(len(set(colors)), 10, "every class needs a distinct color")
 
-    def test_delete_class_reindexes_yolo_labels_and_drops_xml_objects(self):
+    def test_delete_class_reindexes_the_labels_of_its_task(self):
         for c in ("a", "b", "c"):
             self.cm.add_class(c)
         os.makedirs(self.cm.labels_folder, exist_ok=True)
         label = os.path.join(self.cm.labels_folder, "x.txt")
         with open(label, "w") as f:
             f.write("0 0.1 0.1 0.2 0.2\n1 0.5 0.5 0.2 0.2\n2 0.8 0.8 0.1 0.1\n")
-        xml = os.path.join(self.cm.voc_dataset, "x.xml")
-        with open(xml, "w") as f:
-            f.write("<annotation><object><name>a</name></object><object><name>b</name></object></annotation>")
 
         ok, msg = self.cm.delete_class("b")
         self.assertTrue(ok, msg)
@@ -59,10 +56,7 @@ class ClassManagerTests(unittest.TestCase):
         with open(label) as f:
             idx = [line.split()[0] for line in f.read().splitlines()]
         self.assertEqual(idx, ["0", "1"], "c moved from index 2 to 1, b's line is gone")
-        with open(xml) as f:
-            content = f.read()
-        self.assertNotIn("<name>b</name>", content)
-        self.assertIn("<name>a</name>", content)
+        self.assertTrue(self.cm.labels_folder.endswith(os.path.join("annotations", "detection", self.ws)))
 
     def test_delete_class_removes_its_yolo_world_targets_and_says_so(self):
         for c in ("horse", "rider"):

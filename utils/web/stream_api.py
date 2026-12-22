@@ -19,7 +19,7 @@ from starlette.routing import Route
 
 from .. import stream_support as ss
 from . import assistant, importing
-from .editing import EditError, Workspace
+from .editing import EditError, Workspace, task_from
 from .streaming import CONF_RANGE
 
 
@@ -48,7 +48,7 @@ def routes(guard, jobs, base_dir, streams):
         if error:
             return error
         try:
-            ws = await run_in_threadpool(Workspace, base_dir, request.path_params["instance"])
+            ws = await run_in_threadpool(Workspace, base_dir, request.path_params["instance"], task_from(request))
             result = await run_in_threadpool(work, ws, user)
         except assistant.Busy as exc:
             return fail(str(exc), 409, busy=True)

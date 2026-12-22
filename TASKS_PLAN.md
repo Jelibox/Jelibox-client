@@ -27,7 +27,8 @@ Decisions below were made by the maintainer (2026-12-23). Steps are released one
   Classes are per task (`configs/<ws>.json` -> `tasks.<task>.classes`; pose adds its skeleton). The Label Assistant
   mode is per task too.
 - **`vocdataset/` and `YOLOdataset/` are retired.** VOC and COCO stay as Export formats; import still reads them.
-- **Migration on update (3.0.0)**, run once by the installer after an update and checked by the server at start:
+- **Migration on update (3.0.0)**, run once by the server when it starts (`utils/migrate_v3.py`; an update restarts
+  the server, and `python -m utils.migrate_v3` runs it by hand). The installers were not changed:
   read the VOC XML (the complete source: in `YOLOdataset` an image with one polygon stores every box as a 4-point
   polygon), fall back to the YOLO label only when an XML is missing. Boxes only -> detection; polygons only ->
   segmentation; mixed -> BOTH (segmentation: polygons + boxes as 4-point polygons; detection: boxes + polygon
@@ -39,7 +40,7 @@ Decisions below were made by the maintainer (2026-12-23). Steps are released one
 
 1. **v2.2.0** - release what is done (per-picture split at import, Re-split, YOLOE mode) with the two YOLOE fixes:
    the confirmation names the ~600 MB text encoder, and the encoder is kept in `models/_yoloe`.
-2. **v3.0.0** - storage layer (`utils/annotation_store.py`, task-aware) + migration; every reader/writer moved off
+2. **v3.0.0** (built, not released yet) - storage per task (`utils/tasks.py` paths, `utils/annotation_io.py` YOLO read / write) + migration (`utils/migrate_v3.py`); every reader/writer moved off
    XML (editor save/version/ZeroFill, import, the three exporters, analysis + remove-small, counts, training prepare,
    SAM 2 references, auto-annotate, agent runs/review, MCP tools); task picker, split sidebar, Copy to this task;
    detection and segmentation fully working.

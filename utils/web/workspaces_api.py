@@ -13,9 +13,10 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from .. import dataset_import as di
-from .. import process_guard, workspace_counts
+from .. import process_guard, tasks, workspace_counts
 from .. import workspace_manager as wm
 from . import importing
+from .editing import task_from
 
 change_lock = threading.Lock()
 
@@ -159,6 +160,8 @@ def routes(guard, jobs, uploads, base_dir):
         class Stopped(Exception):
             pass
 
+        task = task_from(request) or tasks.DEFAULT
+
         def work(job):
             def tick(done, total, text):
                 if job.cancelled():                       # "Add now" or Cancel: stop reading, free the disk
@@ -170,7 +173,7 @@ def routes(guard, jobs, uploads, base_dir):
                 folder = source_folder(data, user, log=say)
                 extra = unpacked_in(data, folder, say)
                 tick(0, 0, "Reading the pictures and annotations ...")
-                return importing.summarize(folder, data.get("workspace") or None, tick, extra)
+                return importing.summarize(folder, data.get("workspace") or None, tick, extra, task)
             except Stopped:
                 return None
 
@@ -178,7 +181,14 @@ def routes(guard, jobs, uploads, base_dir):
         return JSONResponse(job.public(), status_code=202)
 
     # ---------------------------------------------------------------- import
-    def checked_import(data, user):
+    def task_of(request):
+        """The task the page works in (Add Workspace imports into it)."""
+        task = task_from(request) or tasks.DEFAULT
+        if task not in tasks.READY:
+            raise ValueError(f"{tasks.title(task)} is not available in this version yet.")
+        return task
+
+    def checked_import(data, user, task=tasks.DEFAULT):
         """Validate everything the dialog sent; returns the arguments of import_dataset."""
         existing = wm.list_workspaces()
         if data.get("workspace"):
@@ -193,7 +203,7 @@ def routes(guard, jobs, uploads, base_dir):
         shrink = di.sanitize_shrink(data.get("shrink"))
         classes = None
         raw = [str(c).strip() for c in (data.get("classes") or []) if str(c).strip()]
-        if raw and not wm.existing_classes_for_workspace(name):
+        if raw and not wm.existing_classes_for_workspace(name, task):
             classes = wm.parse_classes_input("{" + ", ".join(raw) + "}")
         return name, prefix, skip, classes, shrink
 
@@ -214,7 +224,8 @@ def routes(guard, jobs, uploads, base_dir):
             return error
         data = await body_of(request)
         try:
-            name, prefix, skip, classes, shrink = await run_in_threadpool(checked_import, data, user)
+            task = task_of(request)
+            name, prefix, skip, classes, shrink = await run_in_threadpool(checked_import, data, user, task)
             split = split_of(data.get("split"))
         except ValueError as exc:
             return fail(str(exc))
@@ -231,7 +242,7 @@ def routes(guard, jobs, uploads, base_dir):
                     job.progress(0, 0, "Starting the import ...")
                     return di.import_dataset(folder, name, prefix=prefix, classes=classes, skip_frames=skip,
                                              progress_cb=lambda done, total, text: job.progress(done, total, text),
-                                             extra_folders=extra, shrink=shrink, split=split)
+                                             extra_folders=extra, shrink=shrink, split=split, task=task)
             finally:
                 if upload_id:
                     uploads.remove(upload_id)

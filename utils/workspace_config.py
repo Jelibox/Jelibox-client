@@ -7,9 +7,11 @@ Single source of truth for everything Jelibox remembers about a workspace
 Layout:
 
     {
-      "version": 1,
-      "classes": ["horse", "rider"],
-      "label_assistant": {
+      "version": 2,
+      "tasks": {                           # the tasks this workspace has (utils/tasks.py), each with its own
+        "detection": {                     # classes and Label Assistant settings
+          "classes": ["horse", "rider"],
+          "label_assistant": {
         "provider": "yolo_world",          # "yolo_world" | "custom_model"
         "confidence": 0.3,
         "yolo_world": {
@@ -35,11 +37,14 @@ Layout:
           "model": "sam2.1_b.pt", "imgsz": 1024, "max_references": 6, "min_score": 0.05
         },
         "batch": {"only_unlabeled": true}  # Auto-annotate all images
-      }
+      }}},
+      "preview": {"image": ""},
+      "legacy": {"classes": [...], "label_assistant": {...}}   # a 2.x config of a workspace with no task yet
     }
 
-Legacy configs/<workspace>.txt files (one class per line) are migrated to
-this format the first time they are read.
+A 2.x config (version 1: "classes" and "label_assistant" at the top) is kept under "legacy" until the 3.0 migration
+(utils/migrate_v3.py) gives the workspace its tasks; Copy to a task starts from those classes. Legacy
+configs/<workspace>.txt files (one class per line) are migrated to this format the first time they are read.
 
 No tkinter / utils.config imports here on purpose - workspace_manager,
 dataset_import and class_manager all use this module.
@@ -48,10 +53,12 @@ import copy
 import json
 import os
 
+from . import tasks as task_ids
+
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CONFIGS_ROOT = os.path.join(BASE_DIR, "configs")
 
-CONFIG_VERSION = 1
+CONFIG_VERSION = 2
 
 PROVIDER_YOLO_WORLD = "yolo_world"
 PROVIDER_CUSTOM = "custom_model"
@@ -218,10 +225,8 @@ def _normalize_sam2(raw):
     return out
 
 
-def _normalize(data):
-    """Fill in anything missing / malformed so callers can rely on the schema."""
+def _normalize_assistant(raw_assistant):
     assistant = copy.deepcopy(DEFAULT_ASSISTANT)
-    raw_assistant = data.get("label_assistant")
     if isinstance(raw_assistant, dict):
         if raw_assistant.get("provider") in PROVIDERS:
             assistant["provider"] = raw_assistant["provider"]
@@ -245,13 +250,31 @@ def _normalize(data):
             if raw_ye.get("model") in YOLOE_MODELS:
                 assistant["yoloe"]["model"] = raw_ye["model"]
             assistant["yoloe"]["target_classes"] = _clean_targets(raw_ye.get("target_classes"))
+    return assistant
 
-    classes = data.get("classes")
+
+def _normalize_task(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    classes = raw.get("classes")
     classes = [c for c in classes if isinstance(c, str)] if isinstance(classes, list) else []
+    return {"classes": classes, "label_assistant": _normalize_assistant(raw.get("label_assistant"))}
+
+
+def _normalize(data):
+    """Fill in anything missing / malformed so callers can rely on the schema."""
+    raw_tasks = data.get("tasks")
+    raw_tasks = raw_tasks if isinstance(raw_tasks, dict) else {}
+    tasks = {t: _normalize_task(raw_tasks[t]) for t in task_ids.IDS if t in raw_tasks}
     raw_preview = data.get("preview")
     image = raw_preview.get("image") if isinstance(raw_preview, dict) else ""
     preview = {"image": image if isinstance(image, str) else ""}       # the picture the augmentation previews use
-    return {"version": CONFIG_VERSION, "classes": classes, "label_assistant": assistant, "preview": preview}
+    out = {"version": CONFIG_VERSION, "tasks": tasks, "preview": preview}
+    legacy = data.get("legacy")
+    if not isinstance(legacy, dict) and ("classes" in data or "label_assistant" in data):
+        legacy = data                                                    # a 2.x config: classes at the top
+    if isinstance(legacy, dict):
+        out["legacy"] = _normalize_task(legacy)
+    return out
 
 
 def load(workspace_name):
@@ -272,7 +295,7 @@ def load(workspace_name):
     if os.path.exists(legacy):
         with open(legacy, "r", encoding="utf-8") as f:
             classes = [line.strip() for line in f if line.strip()]
-        data = _normalize({"classes": classes})
+        data = _normalize({"legacy": {"classes": classes}})
         save(workspace_name, data)
         os.remove(legacy)
         print(f"[WorkspaceConfig] Migrated {legacy} -> {path}")
@@ -295,27 +318,54 @@ def delete(workspace_name):
             os.remove(p)
 
 
-# ---------------------------------------------------------------- classes
-def get_classes(workspace_name):
-    """List of classes, or None if the workspace has no config yet."""
+# ---------------------------------------------------------------- tasks
+def tasks_of(workspace_name):
+    """The tasks a workspace has, in the order of tasks.IDS."""
     data = load(workspace_name)
-    return None if data is None else list(data["classes"])
+    return [t for t in task_ids.IDS if data and t in data["tasks"]]
 
 
-def set_classes(workspace_name, classes):
-    """Replace the class list, keeping the assistant settings. YOLO-World and
-    LocateAnything target classes (and custom-head class mappings) that point
-    at a class which no longer exists are removed.
-    Returns the list of removed target prompts."""
+def legacy_classes(workspace_name):
+    """The classes of a 2.x config that has no task yet ([] when none)."""
+    data = load(workspace_name)
+    return list(data["legacy"]["classes"]) if data and "legacy" in data else []
+
+
+def add_task(workspace_name, task, classes, assistant=None):
+    """Give a workspace a task (its classes, and Label Assistant settings to start from)."""
     data = load(workspace_name) or _normalize({})
-    data["classes"] = list(classes)
-    assistant = data["label_assistant"]
+    data["tasks"][task] = _normalize_task({"classes": list(classes), "label_assistant": assistant})
+    save(workspace_name, data)
+
+
+def remove_task(workspace_name, task):
+    data = load(workspace_name)
+    if data and task in data["tasks"]:
+        del data["tasks"][task]
+        save(workspace_name, data)
+
+
+# ---------------------------------------------------------------- classes
+def get_classes(workspace_name, task=task_ids.DEFAULT):
+    """List of classes of a task, or None if the workspace does not have that task."""
+    data = load(workspace_name)
+    return None if data is None or task not in data["tasks"] else list(data["tasks"][task]["classes"])
+
+
+def set_classes(workspace_name, classes, task=task_ids.DEFAULT):
+    """Replace the class list of a task (adding the task when it is new), keeping the assistant settings.
+    YOLO-World, YOLOE and LocateAnything target classes (and custom-head class mappings) that point at a class
+    which no longer exists are removed. Returns the list of removed target prompts."""
+    data = load(workspace_name) or _normalize({})
+    entry = data["tasks"].setdefault(task, _normalize_task({}))
+    entry["classes"] = list(classes)
+    assistant = entry["label_assistant"]
     removed = []
     for holder in (assistant["yolo_world"], assistant["yoloe"], assistant["locate_anything"]):
-        removed += [t["prompt"] for t in holder["target_classes"] if t["map_to"] not in data["classes"]]
-        holder["target_classes"] = [t for t in holder["target_classes"] if t["map_to"] in data["classes"]]
+        removed += [t["prompt"] for t in holder["target_classes"] if t["map_to"] not in entry["classes"]]
+        holder["target_classes"] = [t for t in holder["target_classes"] if t["map_to"] in entry["classes"]]
     for holder in (assistant["custom_model"], assistant["custom_head"]):
-        holder["class_map"] = {k: v for k, v in holder["class_map"].items() if v in data["classes"]}
+        holder["class_map"] = {k: v for k, v in holder["class_map"].items() if v in entry["classes"]}
     save(workspace_name, data)
     return removed
 
@@ -334,14 +384,15 @@ def set_preview_image(workspace_name, image):
 
 
 # -------------------------------------------------------------- assistant
-def get_assistant(workspace_name):
+def get_assistant(workspace_name, task=task_ids.DEFAULT):
     data = load(workspace_name) or _normalize({})
-    return data["label_assistant"]
+    entry = data["tasks"].get(task)
+    return entry["label_assistant"] if entry else _normalize_assistant(None)
 
 
-def set_assistant(workspace_name, assistant):
+def set_assistant(workspace_name, assistant, task=task_ids.DEFAULT):
     data = load(workspace_name) or _normalize({})
-    data["label_assistant"] = assistant
+    data["tasks"].setdefault(task, _normalize_task({}))["label_assistant"] = assistant
     save(workspace_name, data)
 
 

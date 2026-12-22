@@ -2,7 +2,7 @@
 Analyze Dataset for the web: the numbers of `utils/dataset_analysis.py` shaped for the page's charts. The page draws
 everything; nothing here needs matplotlib or tkinter.
 
-An analysis (reading every XML file) takes a while, so it runs as a job and is kept in memory under a token; changing the
+An analysis (reading every label file of a task) takes a while, so it runs as a job and is kept in memory under a token; changing the
 simulated size, the resize mode or the small-object limit only recalculates from it (`payload`).
 """
 import secrets

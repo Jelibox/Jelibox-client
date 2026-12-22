@@ -2,8 +2,8 @@
 Split tags: every picture of a workspace can carry the tag train, valid or test, so the same picture lands in the same
 part every time the dataset is trained on or exported (like the tags on Roboflow).
 
-The tags of a workspace live in YOLOdataset/<workspace>/splits.json ({"version": 1, "tags": {picture base name: tag}}),
-next to the labels: they follow the workspace when it is moved and go when it is deleted. A picture without a tag is
+The tags of a workspace live in annotations/splits/<workspace>.json (shared by all its tasks) ({"version": 1, "tags": {picture base name: tag}}),
+they go when the workspace is deleted. A picture without a tag is
 "untagged": the first training or export that needs a split gives it one (to keep the parts at their shares) and
 saves it, tags that exist are never changed by that.
 
@@ -43,7 +43,8 @@ def key(name):
 
 
 def path_for(base_dir, workspace):
-    return os.path.join(base_dir, "YOLOdataset", workspace, FILE_NAME)
+    from .tasks import splits_path
+    return splits_path(base_dir, workspace)
 
 
 def tag_from_path(relative_path):

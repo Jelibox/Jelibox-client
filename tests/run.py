@@ -12,11 +12,11 @@ workspace globals at import time):
 
     repo         repo hygiene: compile, branding, licence, installers, assets, no hard-coded paths
     unit         pure logic: settings, merge geometry, validators, the web server's pieces
-    integration  real modules on an isolated temp workspace: classes, VOC/YOLO, imports, counts
+    integration  real modules on an isolated temp workspace: classes, labels, imports, counts
 
 Nothing here touches your real data: every test works in a temp directory, and
-at the end the runner verifies that configs/, vocdataset/, YOLOdataset/,
-models/ and datasetsInput/ are exactly as they were.
+at the end the runner verifies that configs/, annotations/, the 2.x vocdataset/ and
+YOLOdataset/, models/ and datasetsInput/ are exactly as they were.
 
 Exit code is 0 only when everything passed.
 """
@@ -30,7 +30,7 @@ import time
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 GROUPS = ["repo", "unit", "integration"]
-GUARDED = ["configs", "vocdataset", "YOLOdataset", "models", "datasetsInput"]
+GUARDED = ["configs", "annotations", "vocdataset", "YOLOdataset", "models", "datasetsInput"]
 
 
 NOISE = re.compile(r"^(\[(ClassManager|WorkspaceConfig|GUI|INFO|Config|Assistant|STREAM)\]|\s+(Original|Display|Annotations):)")

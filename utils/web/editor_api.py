@@ -9,7 +9,7 @@ from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Route
 
 from . import assistant
-from .editing import Conflict, EditError, Workspace
+from .editing import Conflict, EditError, Workspace, task_from
 
 
 def fail(message, status=400, **extra):
@@ -31,7 +31,7 @@ def routes(guard, base_dir):
         if error:
             return error
         try:
-            workspace = await run_in_threadpool(Workspace, base_dir, request.path_params["instance"])
+            workspace = await run_in_threadpool(Workspace, base_dir, request.path_params["instance"], task_from(request))
             result = await run_in_threadpool(work, workspace)
         except Conflict as exc:
             return fail(str(exc), 409, conflict=True)

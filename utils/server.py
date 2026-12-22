@@ -64,7 +64,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     import uvicorn
+    from utils import migrate_v3
     from utils.web.app import create_app
+
+    migrate_v3.run_if_needed(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")),
+                             log=lambda text: print(f"[Jelibox] {text}", flush=True))
 
     where = "this computer only" if args.host in ("127.0.0.1", "localhost") else "the whole network"
     print(f"[Jelibox] Web server on port {args.port} ({where})")

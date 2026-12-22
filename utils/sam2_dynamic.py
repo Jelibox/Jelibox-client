@@ -157,24 +157,22 @@ class ReferenceStore:
         picked.reverse()
         return picked
 
-    def load_labeled(self, records, voc_folder, limit):
-        """Fill the store from images that are already annotated on disk (newest XML first).
-        records: [{'source': image path, 'base': file name without extension}]. Returns how many were added."""
-        from .annotation_io import _parse_voc_objects
-        import xml.etree.ElementTree as ET
+    def load_labeled(self, records, labels_folder, limit, read):
+        """Fill the store from images that are already annotated on disk (newest label first).
+        records: [{'source': image path, 'base': file name without extension}]; read(source) -> (boxes, polygons)
+        in picture pixels. Returns how many were added."""
         by_base = {r["base"]: r["source"] for r in records}
         candidates = []
-        for name in os.listdir(voc_folder) if os.path.isdir(voc_folder) else []:
+        for name in os.listdir(labels_folder) if os.path.isdir(labels_folder) else []:
             base, ext = os.path.splitext(name)
-            if ext.lower() == ".xml" and base in by_base:
-                candidates.append((os.path.getmtime(os.path.join(voc_folder, name)), base))
+            if ext == ".txt" and base in by_base:
+                candidates.append((os.path.getmtime(os.path.join(labels_folder, name)), base))
         added = 0
         for _mtime, base in sorted(candidates)[-limit:]:           # the newest `limit`, oldest first
             try:
-                root = ET.parse(os.path.join(voc_folder, base + ".xml")).getroot()
-            except (ET.ParseError, OSError):
+                boxes, polygons = read(by_base[base])
+            except Exception:
                 continue
-            boxes, polygons = _parse_voc_objects(root)
             if self.remember(by_base[base], boxes, polygons):
                 added += 1
         return added

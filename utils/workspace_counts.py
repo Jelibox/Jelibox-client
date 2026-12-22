@@ -6,9 +6,10 @@ recounted ONLY when asked: the picker's **Refresh** button (every workspace; the
 the Refresh button of a Train window (that workspace). Nothing counts by itself. The training run still reads the
 real files when it starts, so a stale number here never changes what is trained.
 
-Per workspace: images (all pictures in its dataset folders, and per folder), labelled (pictures with at least one
-box), background (pictures saved with nothing in them), boxes (per class), counted (when), tags / tags_background
-(how many of the labelled / background pictures are tagged train, valid, test or not at all: utils/split_tags.py).
+Per workspace: images (all pictures in its dataset folders, and per folder), counted (when), and per task ("tasks":
+{task: ...}): labelled (pictures with at least one object), background (pictures saved with nothing in them), boxes
+(per class), tags / tags_background (how many of the labelled / background pictures are tagged train, valid, test or
+not at all: utils/split_tags.py). `get(workspace, task)` gives the numbers of one task as one flat dict.
 """
 import json
 import os
@@ -16,7 +17,8 @@ import random
 import threading
 import time
 
-from . import head_data, split_tags
+from . import head_data, split_tags, tasks
+from . import workspace_config as wcfg
 from . import workspace_manager as wm
 
 _lock = threading.Lock()
@@ -48,25 +50,28 @@ def _write(workspaces):
         pass                                         # a read-only folder: the numbers are just not remembered
 
 
-def labels_folder(workspace):
-    return os.path.join(wm.BASE_DIR, "YOLOdataset", workspace, "labels")
+def labels_folder(workspace, task):
+    return tasks.labels_dir(wm.BASE_DIR, task, workspace)
 
 
 def compute(workspace, instances=None):
-    """Count one workspace now (reads its folders and label files)."""
+    """Count one workspace now, every task it has (reads its folders and label files)."""
     instances = wm.list_workspaces().get(workspace, []) if instances is None else instances
     per_instance = {name: wm.count_images(name) for name in instances}
     folders = [wm.instance_path(name) for name in instances]
-    pairs, empty = head_data.scan_labels(folders, labels_folder(workspace))
-    classes = wm.existing_classes_for_workspace(workspace) or []
     store = tags_of(workspace)
-    return {"images": sum(per_instance.values()), "instances": per_instance, "labelled": len(pairs),
-            "background": len(empty), "boxes": head_data.class_counts(pairs, len(classes)), "counted": time.time(),
-            "tags": store.counts([p[0] for p in pairs]), "tags_background": store.counts([p[0] for p in empty])}
+    per_task = {}
+    for task in wcfg.tasks_of(workspace):
+        pairs, empty = head_data.scan_labels(folders, labels_folder(workspace, task))
+        classes = wcfg.get_classes(workspace, task) or []
+        per_task[task] = {"labelled": len(pairs), "background": len(empty),
+                          "boxes": head_data.class_counts(pairs, len(classes)),
+                          "tags": store.counts([p[0] for p in pairs]), "tags_background": store.counts([p[0] for p in empty])}
+    return {"images": sum(per_instance.values()), "instances": per_instance, "counted": time.time(), "tasks": per_task}
 
 
 def tags_of(workspace):
-    """The split tags of a workspace (YOLOdataset/<workspace>/splits.json)."""
+    """The split tags of a workspace (annotations/splits/<workspace>.json, shared by its tasks)."""
     return split_tags.Tags(split_tags.path_for(wm.BASE_DIR, workspace))
 
 
@@ -91,29 +96,36 @@ def resplit(workspace, train_pct=70, valid_pct=20, mix=False):
     return split_tags.resplit(tags_of(workspace), names, train_pct, valid_pct, mix, random.Random(time.time_ns()))
 
 
-def get(workspace):
-    """The stored numbers of a workspace, or None when it was never counted."""
+def get(workspace, task=None):
+    """The stored numbers of a workspace (with those of `task` when given), or None when it was never counted (or the
+    task was not there when it was)."""
     entry = _read().get(workspace)
-    return entry if isinstance(entry, dict) and "counted" in entry else None
+    if not isinstance(entry, dict) or "counted" not in entry:
+        return None
+    flat = {k: v for k, v in entry.items() if k != "tasks"}
+    if task is None:
+        return flat
+    found = (entry.get("tasks") or {}).get(task)
+    return {**flat, **found} if isinstance(found, dict) else None
 
 
 EMPTY = {"images": 0, "instances": {}, "labelled": 0, "background": 0, "boxes": [], "counted": None}
 
 
-def get_or_empty(workspace):
+def get_or_empty(workspace, task=None):
     """The stored numbers, or zeros marked "counted": None when there are none. Nothing is ever counted here: the
     Train windows must open at once, so counting is only done on request (Refresh)."""
-    return get(workspace) or dict(EMPTY)
+    return get(workspace, task) or dict(EMPTY)
 
 
-def recount(workspace):
-    """Count a workspace again (nothing is tagged here)."""
+def recount(workspace, task=None):
+    """Count a workspace again (nothing is tagged here). Returns its numbers (those of `task` when given)."""
     stats = compute(workspace)
     with _lock:
         data = _read()
         data[workspace] = stats
         _write(data)
-    return stats
+    return get(workspace, task) if task else stats
 
 
 def forget(workspace):

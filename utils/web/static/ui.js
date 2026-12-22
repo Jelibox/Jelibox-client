@@ -15,10 +15,17 @@ export function h(tag, attrs = {}, ...kids) {
 let onSignedOut = () => {};
 export function whenSignedOut(fn) { onSignedOut = fn; }
 
+// The task the page works in (detection, segmentation ...): every call says it, so the server reads and writes the
+// labels of that task. Links that are not fetch() calls add ?task= themselves (taskQuery).
+let task = null;
+export function setTask(t) { task = t || null; }
+export function currentTask() { return task; }
+export function taskQuery() { return task ? '?task=' + encodeURIComponent(task) : ''; }
+
 export async function api(path, method = 'GET', body, options = {}) {
   const res = await fetch('/api/' + path, {
     method, credentials: 'same-origin', keepalive: !!options.keepalive,
-    headers: { 'Content-Type': 'application/json', 'X-Jelibox': '1' },
+    headers: { 'Content-Type': 'application/json', 'X-Jelibox': '1', ...(task ? { 'X-Jelibox-Task': task } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   let data = {};

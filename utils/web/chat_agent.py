@@ -40,7 +40,7 @@ CODE_PROMPT = """
 You may also write and run code to help (analysis, scripts, converting, charts):
 - Your working folder is {work} . Keep your files there. Use {python} to run Python (it has numpy, opencv and pillow).
 - ANNOTATIONS are changed ONLY with the Jelibox tools (save_annotations / auto_annotate inside a run), never by editing the files
-  of the datasets (datasetsInput, vocdataset, YOLOdataset, configs) directly: the person can only review and revert what goes through a run.
+  of the datasets (datasetsInput, annotations, configs) directly: the person can only review and revert what goes through a run.
   Read pictures with look / contact_sheet, or from the files if you need pixels.
 - To show something to the person (a chart, a table, a report), write ONE self-contained HTML file (inline CSS and JS, no network) to
   {artifacts}/<name>.html . The chat then offers it to the person in a sandboxed window."""

@@ -9,11 +9,11 @@ The five ways Jelibox can annotate for you, picked on the front menu of the work
   - SAM 2 Dynamic    : Ultralytics' SAM2DynamicInteractivePredictor, a training-free SAM 2 that learns from the
                        images you annotate (utils/sam2_dynamic.py)
 
-The chosen mode is app-wide (configs/_app.json); the settings of each mode are per workspace
-(configs/<workspace>.json, see workspace_config.py). Dependency-free on purpose: the picker imports it
+The chosen mode is per task, app-wide (configs/_app.json "modes"); the settings of each mode are per task of a
+workspace (configs/<workspace>.json, see workspace_config.py). Dependency-free on purpose: the picker imports it
 before any workspace is loaded.
 """
-from . import app_settings
+from . import app_settings, tasks
 from . import workspace_config as wcfg
 
 MODE_YOLO_WORLD = "yolo_world"
@@ -52,15 +52,21 @@ def title(mode):
     return _TITLES.get(mode, _TITLES[DEFAULT_MODE])
 
 
-def get_mode():
-    mode = app_settings.get("mode", DEFAULT_MODE)
+def get_mode(task=tasks.DEFAULT):
+    """The mode of a task (configs/_app.json "modes"; a 2.x "mode" is the default of every task)."""
+    modes = app_settings.get("modes", {})
+    mode = modes.get(task) if isinstance(modes, dict) else None
+    mode = mode or app_settings.get("mode", DEFAULT_MODE)
     return mode if mode in _TITLES else DEFAULT_MODE
 
 
-def set_mode(mode):
+def set_mode(mode, task=tasks.DEFAULT):
     if mode not in _TITLES:
         raise ValueError(f"unknown mode: {mode!r}")
-    app_settings.set("mode", mode)
+    modes = app_settings.get("modes", {})
+    modes = dict(modes) if isinstance(modes, dict) else {}
+    modes[task] = mode
+    app_settings.set("modes", modes)
 
 
 def provider_for(mode, saved_provider):

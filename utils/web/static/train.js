@@ -1,7 +1,7 @@
 // The Train window: setup (the same fields in every mode, plus the head choice in Custom Model mode) and the progress
 // view. The training runs on the server and goes on when this page is closed; opening the window again shows it.
 
-import { h, api, toast, dialog, confirmBox, notice, watchJob, pickServer } from './ui.js';
+import { h, api, toast, dialog, confirmBox, notice, watchJob, pickServer, taskQuery } from './ui.js';
 import { splitBar, augPicker } from './export.js';
 
 const enc = encodeURIComponent;
@@ -232,7 +232,7 @@ export async function openTrain(ed) {
       rs && rs.blocked ? h('p', { style: 'color:var(--danger-fg);margin:0 0 6px' }, rs.blocked) : null,
       rs && !rs.blocked ? h('label', { class: 'check' }, resumeBox, ' Go on with this run (same settings, same pictures)') : null,
       rs && !rs.blocked ? resumeFields : null,
-      saved ? h('div', { class: 'inline', style: 'margin-top:6px' }, h('a', { class: 'btn small', href: `/api/${base}/train/checkpoint`, download: '', style: 'text-decoration:none' }, '⬇ Download checkpoint'),
+      saved ? h('div', { class: 'inline', style: 'margin-top:6px' }, h('a', { class: 'btn small', href: `/api/${base}/train/checkpoint${taskQuery()}`, download: '', style: 'text-decoration:none' }, '⬇ Download checkpoint'),
         h('span', { class: 'muted', style: 'font-size:12px' }, `epoch ${saved.epoch} of ${saved.epochs}. To go on in a new session (another server), upload this .zip with Add Workspace, together with the dataset.`)) : null);
     const resumeOn = () => kind === 'yolo' && !!rs && !rs.blocked && resumeBox.checked;
     const startBtn = h('button', { class: 'btn primary', onclick: () => start(false) }, 'Start training');
@@ -305,12 +305,12 @@ export async function openTrain(ed) {
     const saveNote = h('span', { class: 'muted', style: 'font-size:12px' });
     const keep = h('button', { class: 'btn small', onclick: keepCopy }, 'Keep a copy on this computer');
     const saveRow = h('div', { class: 'inline', style: 'margin:6px 0' },
-      h('a', { class: 'btn small', href: `/api/${base}/train/checkpoint`, download: '', style: 'text-decoration:none' }, '⬇ Download checkpoint'), keep, saveNote);
+      h('a', { class: 'btn small', href: `/api/${base}/train/checkpoint${taskQuery()}`, download: '', style: 'text-decoration:none' }, '⬇ Download checkpoint'), keep, saveNote);
     async function writeCopy() {
       if (!save.handle || save.busy) return;
       save.busy = true;
       try {
-        const res = await fetch(`/api/${base}/train/checkpoint`, { credentials: 'same-origin', headers: { 'X-Jelibox': '1' } });
+        const res = await fetch(`/api/${base}/train/checkpoint${taskQuery()}`, { credentials: 'same-origin', headers: { 'X-Jelibox': '1' } });
         if (!res.ok) throw new Error(((await res.json().catch(() => ({}))).error) || res.statusText);
         await res.body.pipeTo(await save.handle.createWritable());
         saveNote.textContent = `Saved ${new Date().toLocaleTimeString()} to ${save.handle.name}; it is rewritten after every epoch while this page stays open.`;

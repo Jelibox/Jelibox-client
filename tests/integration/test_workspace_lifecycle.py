@@ -50,7 +50,7 @@ class WorkspaceLifecycleTests(unittest.TestCase):
 
 
 class YoloImportTests(unittest.TestCase):
-    def test_yolo_dataset_is_converted_to_voc_and_native_labels(self):
+    def test_yolo_dataset_is_written_again_with_the_workspace_classes(self):
         src = tempfile.mkdtemp()
         names = make_images(src, count=2, size=(200, 100))
         with open(os.path.join(src, "classes.txt"), "w") as f:
@@ -64,12 +64,9 @@ class YoloImportTests(unittest.TestCase):
             self.assertEqual(summary["annotated_count"], 1)
             self.assertEqual(summary["classes"], ["apple", "pear"])
             self.assertEqual(wc.get_classes("imported"), ["apple", "pear"])
-            xml = os.path.join(ctx.root, "vocdataset", "imported", names[0].replace(".png", ".xml"))
-            self.assertTrue(os.path.exists(xml))
-            with open(xml) as f:
-                content = f.read()
-            self.assertIn("<name>pear</name>", content)
-            self.assertIn("<xmin>50</xmin>", content)      # 0.5 - 0.25 of width 200
+            label = os.path.join(ctx.root, "annotations", "detection", "imported", names[0].replace(".png", ".txt"))
+            with open(label) as f:
+                self.assertEqual(f.read(), "1 0.500000 0.500000 0.500000 0.500000")       # pear = index 1
         finally:
             wm.delete_workspace("imported")
 

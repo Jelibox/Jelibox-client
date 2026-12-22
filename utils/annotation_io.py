@@ -1,8 +1,9 @@
 """
-Pure annotation file helpers: Pascal VOC XML and YOLO label text, built from and parsed into plain lists.
+Pure annotation file helpers: the YOLO labels of a task (what Jelibox stores, see utils/tasks.py) and Pascal VOC XML
+(read by the importer and the 3.0 migration, written for VOC / COCO exports), built from and parsed into plain lists.
 
-No tkinter, no utils.config, no workspace state: the desktop file_handler, the dataset importer, the analysis and
-the web server all use these. Coordinates are always in ORIGINAL image pixels.
+No workspace state: the importer, the analysis, the migration and the web server all use these. Coordinates are in
+ORIGINAL image pixels unless a function says normalized.
 """
 import os
 import xml.etree.ElementTree as ET
@@ -60,77 +61,151 @@ def build_voc_xml(img_name, img_shape, bboxes, polygons):
     return ann
 
 
-def _yolo_lines_from_annotations(bboxes, polygons, classList, w, h):
-    """
-    Build YOLO-format label lines from a set of bboxes/polygons (all in
-    ORIGINAL image coordinates).
-    - If ONLY bboxes: detection format (class_id cx cy width height)
-    - If polygons exist: ALL annotations use segmentation format
-      (bboxes get converted to a 4-point polygon)
-    """
+def image_size(path):
+    """(width, height) of a picture as the editor shows it (EXIF rotation applied, like cv2.imread and browsers do),
+    read from the file header; None when PIL cannot read it."""
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            width, height = im.size
+            try:
+                orientation = im.getexif().get(274)
+            except Exception:
+                orientation = None
+    except Exception:
+        return None
+    if orientation in (5, 6, 7, 8):
+        width, height = height, width
+    return int(width), int(height)
+
+
+def _norm(v, size):
+    return f"{max(0.0, min(1.0, v / size)):.6f}"
+
+
+def task_lines(task, bboxes, polygons, classes, w, h):
+    """YOLO label lines of one picture for a task. Detection: boxes, and the bounding box of every polygon.
+    Segmentation: polygons, and every box as a 4-point polygon (Ultralytics wants one kind per file).
+    Objects of a class that is not in `classes` are left out."""
     lines = []
-    has_polygons = len(polygons) > 0
-
-    if has_polygons:
-        # Convert bboxes to polygon format
-        for bbox in bboxes:
-            x1, y1, x2, y2, cls = bbox
-            if cls not in classList:
-                continue
-            idx = classList.index(cls)
-
-            bbox_polygon_points = [
-                (x1, y1),  # top-left
-                (x2, y1),  # top-right
-                (x2, y2),  # bottom-right
-                (x1, y2),  # bottom-left
-            ]
-            normalized_points = []
-            for x, y in bbox_polygon_points:
-                x_norm = max(0, min(1, x / w))
-                y_norm = max(0, min(1, y / h))
-                normalized_points.append(f"{x_norm:.6f} {y_norm:.6f}")
-            lines.append(f"{idx} " + " ".join(normalized_points))
-
-        # Polygons in YOLO segmentation format
-        for polygon_data in polygons:
-            points_orig, cls = polygon_data[0], polygon_data[1]
-            if cls not in classList:
-                continue
-            idx = classList.index(cls)
-
-            normalized_points = []
-            for x, y in points_orig:
-                x_norm = max(0, min(1, x / w))
-                y_norm = max(0, min(1, y / h))
-                normalized_points.append(f"{x_norm:.6f} {y_norm:.6f}")
-            if normalized_points:
-                lines.append(f"{idx} " + " ".join(normalized_points))
-
-    else:
-        # Detection format only (no polygons)
-        for bbox in bboxes:
-            x1, y1, x2, y2, cls = bbox
-            if cls not in classList:
-                continue
-            idx = classList.index(cls)
-
-            bw = (x2 - x1) / w
-            bh = (y2 - y1) / h
-            cx = (x1 + x2) / 2 / w
-            cy = (y1 + y2) / 2 / h
-            lines.append(f"{idx} {cx:.6f} {cy:.6f} {bw:.6f} {bh:.6f}")
-
+    if task == "segmentation":
+        shapes = [([(x1, y1), (x2, y1), (x2, y2), (x1, y2)], cls) for x1, y1, x2, y2, cls in bboxes]
+        shapes += [(pts, cls) for pts, cls in polygons]
+        for pts, cls in shapes:
+            if cls in classes and len(pts) >= 3:
+                lines.append(f"{classes.index(cls)} " + " ".join(f"{_norm(x, w)} {_norm(y, h)}" for x, y in pts))
+        return lines
+    boxes = list(bboxes) + [[*poly_box(pts), cls] for pts, cls in polygons if pts]
+    for x1, y1, x2, y2, cls in boxes:
+        if cls in classes:
+            x1, x2 = max(0.0, min(x1, w)), max(0.0, min(x2, w))       # the corners into the picture first: clamping
+            y1, y2 = max(0.0, min(y1, h)), max(0.0, min(y2, h))       # the centre and size apart would move the box
+            cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+            lines.append(f"{classes.index(cls)} {_norm(cx, w)} {_norm(cy, h)} {_norm(x2 - x1, w)} {_norm(y2 - y1, h)}")
     return lines
 
 
-def _read_voc_size(xml_path):
-    """Read (height, width) from a VOC XML's <size> block, or None if missing/invalid."""
+def poly_box(points):
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def parse_yolo(text, classes, w, h):
+    """(boxes, polygons) in picture pixels from YOLO label text: 5 numbers = a box, 7 or more = a polygon. Lines of an
+    unknown class index or that do not parse are skipped."""
+    boxes, polygons = [], []
+    for line in text.splitlines():
+        parts = line.split()
+        if not parts:
+            continue
+        try:
+            idx, values = int(parts[0]), [float(v) for v in parts[1:]]
+        except ValueError:
+            continue
+        if not 0 <= idx < len(classes):
+            continue
+        cls = classes[idx]
+        if len(values) == 4:
+            cx, cy, bw, bh = values
+            boxes.append([round((cx - bw / 2) * w, 2), round((cy - bh / 2) * h, 2),
+                          round((cx + bw / 2) * w, 2), round((cy + bh / 2) * h, 2), cls])
+        elif len(values) >= 6 and len(values) % 2 == 0:
+            polygons.append([[[round(values[i] * w, 2), round(values[i + 1] * h, 2)] for i in range(0, len(values), 2)], cls])
+    return boxes, polygons
+
+
+def read_label(labels_dir, img_name, classes, w, h):
+    """(boxes, polygons) of a picture's label, or None when it has no label file."""
+    path = os.path.join(labels_dir, os.path.splitext(img_name)[0] + ".txt")
     try:
-        root = ET.parse(xml_path).getroot()
-        return _parse_voc_size(root)
-    except (ET.ParseError, OSError):
+        with open(path, encoding="utf-8") as f:
+            return parse_yolo(f.read(), classes, w, h)
+    except FileNotFoundError:
         return None
+
+
+def write_label(labels_dir, img_name, task, w, h, bboxes, polygons, classes):
+    """Write a picture's label for a task (an empty file when there is nothing: a background picture)."""
+    os.makedirs(labels_dir, exist_ok=True)
+    path = os.path.join(labels_dir, os.path.splitext(img_name)[0] + ".txt")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(task_lines(task, bboxes, polygons, classes, w, h)))
+    os.replace(tmp, path)
+
+
+def convert_label_text(text, task):
+    """A YOLO label converted to the format of `task`, in normalized numbers (no picture size needed): detection
+    takes the bounding box of a polygon, segmentation turns a box into a 4-point polygon."""
+    out = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 5:
+            continue
+        cls, v = parts[0], [float(x) for x in parts[1:]]
+        if task == "segmentation" and len(v) == 4:
+            cx, cy, w, h = v
+            x1, y1, x2, y2 = cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2
+            v = [x1, y1, x2, y1, x2, y2, x1, y2]
+        elif task == "detection" and len(v) >= 6:
+            xs, ys = v[0::2], v[1::2]
+            v = [(min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(xs) - min(xs), max(ys) - min(ys)]
+        out.append(cls + " " + " ".join(f"{max(0.0, min(1.0, x)):.6f}" for x in v))
+    return "\n".join(out)
+
+
+_LABEL_CACHE = {}   # label path -> ((mtime_ns, size), set of class indexes)
+
+
+def label_class_index(labels_dir, classes):
+    """{picture base name: set of class names} from the YOLO labels of a folder. Re-reads only files whose date or
+    size changed."""
+    try:
+        files = [f for f in os.listdir(labels_dir) if f.endswith(".txt")]
+    except OSError:
+        return {}
+    index = {}
+    for f in files:
+        path = os.path.join(labels_dir, f)
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        stamp = (st.st_mtime_ns, st.st_size)
+        hit = _LABEL_CACHE.get(path)
+        if hit is None or hit[0] != stamp:
+            ids = set()
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    for line in fh:
+                        head = line.split(maxsplit=1)
+                        if head and head[0].isdigit():
+                            ids.add(int(head[0]))
+            except OSError:
+                pass
+            hit = _LABEL_CACHE[path] = (stamp, ids)
+        index[os.path.splitext(f)[0]] = {classes[i] for i in hit[1] if i < len(classes)}
+    return index
 
 
 def _parse_voc_size(root):
@@ -197,81 +272,3 @@ def _parse_voc_objects(root):
                 ])
 
     return boxes, polygons
-
-
-def write_annotations(voc_dir, labels_dir, img_name, img_shape, bboxes, polygons, classes):
-    """Write one image's VOC XML (voc_dir) and YOLO label (labels_dir) from explicit lists. `img_shape` is the
-    original (height, width[, depth])."""
-    base = os.path.splitext(img_name)[0]
-    with open(os.path.join(voc_dir, base + ".xml"), "w") as f:
-        f.write(prettify_xml(build_voc_xml(img_name, img_shape, bboxes, polygons)))
-    h, w = img_shape[:2]
-    lines = _yolo_lines_from_annotations(bboxes, polygons, classes, w, h)
-    with open(os.path.join(labels_dir, base + ".txt"), "w") as f:
-        f.write("\n".join(lines))
-
-
-def sync_yolo_labels(voc_dir, labels_dir, classes, progress_cb=None):
-    """Make sure every VOC XML in voc_dir has a YOLO label in labels_dir, generating the missing ones (after a
-    migration, or a vocdataset/ restored from a backup). Cheap to call at every open: only XML files without a .txt
-    are parsed, each once. progress_cb(done, total) is called after each generated file. Returns how many."""
-    if not os.path.isdir(voc_dir):
-        return 0
-    xml_files = [f for f in os.listdir(voc_dir) if f.lower().endswith(".xml")]
-    if not xml_files:
-        return 0
-    os.makedirs(labels_dir, exist_ok=True)
-    existing = set(os.listdir(labels_dir))
-    missing = [f for f in xml_files if os.path.splitext(f)[0] + ".txt" not in existing]
-    generated = 0
-    for xml_file in missing:
-        base = os.path.splitext(xml_file)[0]
-        try:
-            root = ET.parse(os.path.join(voc_dir, xml_file)).getroot()
-        except (ET.ParseError, OSError) as exc:
-            print(f"[FILE_HANDLER] Skipping YOLO backfill for {xml_file}: {exc}")
-            continue
-        size = _parse_voc_size(root)
-        if size is None:
-            print(f"[FILE_HANDLER] Skipping YOLO backfill for {xml_file}: no <size> in XML")
-            continue
-        h, w = size
-        boxes, polygons = _parse_voc_objects(root)
-        with open(os.path.join(labels_dir, base + ".txt"), "w") as f:
-            f.write("\n".join(_yolo_lines_from_annotations(boxes, polygons, classes, w, h)))
-        generated += 1
-        if progress_cb:
-            progress_cb(generated, len(missing))
-    if generated:
-        print(f"[FILE_HANDLER] Backfilled {generated} missing YOLO label(s) from VOC XML")
-    return generated
-
-
-_CLASS_CACHE = {}   # xml path -> ((mtime_ns, size), set of class names)
-
-
-def class_index(voc_dir):
-    """{picture base name: set of class names} from the VOC XML files of a folder. Re-reads only files whose date or
-    size changed; an unreadable file counts as having no objects."""
-    try:
-        files = [f for f in os.listdir(voc_dir) if f.lower().endswith(".xml")]
-    except OSError:
-        return {}
-    index = {}
-    for f in files:
-        path = os.path.join(voc_dir, f)
-        try:
-            st = os.stat(path)
-        except OSError:
-            continue
-        stamp = (st.st_mtime_ns, st.st_size)
-        hit = _CLASS_CACHE.get(path)
-        if hit is None or hit[0] != stamp:
-            try:
-                names = {(o.findtext("name") or "").strip() for o in ET.parse(path).getroot().findall("object")}
-            except (ET.ParseError, OSError):
-                names = set()
-            names.discard("")
-            hit = _CLASS_CACHE[path] = (stamp, names)
-        index[os.path.splitext(f)[0]] = hit[1]
-    return index

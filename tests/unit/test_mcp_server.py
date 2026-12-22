@@ -72,7 +72,7 @@ class ToolTests(AgentBase):
 
     def test_a_whole_session(self):
         info = self.data("list_datasets")["datasets"][0]
-        self.assertEqual((info["instance"], info["classes"]), (INSTANCE, ["cat", "dog"]))
+        self.assertEqual((info["instance"], info["classes"]), (INSTANCE + "@detection", ["cat", "dog"]))
         self.assertEqual(self.data("list_images", dataset=INSTANCE, filter="unannotated")["total"], 3)
         run = self.data("start_run", dataset=INSTANCE, note="cats")["id"]
         saved = self.data("save_annotations", dataset=INSTANCE, run=run, name="a.png", bboxes=[[10, 10, 50, 50, "cat"]], note="clear")

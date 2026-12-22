@@ -68,7 +68,7 @@ class FlowBase(WebBase):
 class ImportSplitTests(FlowBase):
     def tags(self, name):
         from utils import split_tags
-        return split_tags.Tags(os.path.join(self.tmp, "YOLOdataset", name, "splits.json")).get()
+        return split_tags.Tags(os.path.join(self.tmp, "annotations", "splits", name + ".json")).get()
 
     def test_every_picture_gets_a_split_even_when_the_page_sends_none(self):
         job = self.finish(self.post("/api/import", {"name": "plain", "folder": self.source()}))
@@ -271,7 +271,7 @@ class UploadTests(FlowBase):
         job = self.finish(self.post("/api/import", {"name": "up", "upload_id": upload_id, "classes": ["cat", "dog"]}))
         self.assertEqual(job["state"], "done", job.get("error"))
         self.assertEqual(job["result"]["model"]["epoch"], 3)
-        run = os.path.join(self.tmp, "models", "up", "yolo_run")
+        run = os.path.join(self.tmp, "models", "up", "detection", "yolo_run")
         self.assertTrue(os.path.isfile(os.path.join(run, "resume_point.pt")))
         self.assertEqual(sorted(os.listdir(os.path.join(self.datasets, "up-1"))),
                          ["img1.png", "img2.png", "img3.png"], "only the pictures are in the dataset")
@@ -289,7 +289,7 @@ class UploadTests(FlowBase):
         job = self.finish(self.post("/api/import", {"workspace": "up", "upload_id": upload_id}))
         self.assertEqual(job["state"], "done", job.get("error"))
         self.assertEqual((job["result"]["image_count"], job["result"]["instance_name"]), (0, None))
-        self.assertTrue(os.path.isfile(os.path.join(self.tmp, "models", "up", "yolo_run", "resume_point.pt")))
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp, "models", "up", "detection", "yolo_run", "resume_point.pt")))
 
     def a_zip_of_a_dataset(self):
         import io
@@ -337,7 +337,7 @@ class UploadTests(FlowBase):
         from utils.web import importing
         seen = []
 
-        def slow(folder, workspace=None, progress=None, extra_folders=()):
+        def slow(folder, workspace=None, progress=None, extra_folders=(), task=None):
             for i in range(1, 101):
                 progress(i, 100, "Reading the annotations")
                 seen.append(i)
@@ -524,7 +524,7 @@ class DeleteTests(FlowBase):
     def test_stats_for_the_confirmation(self):
         self.make()
         data = self.client.get("/api/workspaces/pets/stats").json()
-        self.assertEqual((data["instances"], data["image_count"], data["xml_count"]), (["pets-1", "pets-2"], 6, 6))
+        self.assertEqual((data["instances"], data["image_count"], data["label_count"]), (["pets-1", "pets-2"], 6, 6))
 
     def test_delete_one_instance_keeps_the_others(self):
         self.make()
@@ -538,7 +538,7 @@ class DeleteTests(FlowBase):
         job = self.finish(self.client.delete("/api/workspaces/pets", headers=H))
         self.assertEqual(job["state"], "done", job.get("error"))
         self.assertEqual(os.listdir(self.datasets), [])
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "vocdataset", "pets")))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "annotations", "detection", "pets")))
         self.make()                                                      # same name again: no old numbers
         row = self.client.get("/api/workspaces").json()["workspaces"][0]
         self.assertIsNone(row["counted"])

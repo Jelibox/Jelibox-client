@@ -10,14 +10,13 @@ for images plus at most one annotation format:
   - YOLO         (.txt)
   - COCO         (.json)
 
-...and converts whatever it finds into Jelibox's own native storage, the
-same two representations every other part of the app already expects:
+...and converts whatever it finds into Jelibox's own storage for ONE task
+(detection keeps boxes, segmentation polygons; see annotation_io.task_lines):
 
-  datasetsInput/<workspace>-<N>/   the images (copied in)
-  vocdataset/<workspace>/          VOC XML (source of truth for the editor)
-  YOLOdataset/<workspace>/labels/  YOLO .txt (used for training/export)
-  configs/<workspace>.json         class list (only written if the
-                                    workspace doesn't already have one)
+  datasetsInput/<workspace>-<N>/     the images (copied in)
+  annotations/<task>/<workspace>/    YOLO .txt of the task imported into (utils/tasks.py)
+  configs/<workspace>.json           class list of that task (only written if
+                                      the workspace doesn't already have one)
 
 A folder that mixes more than one annotation format is rejected - Jelibox
 has no way to know which one is authoritative for a given image.
@@ -33,12 +32,12 @@ import shutil
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 
-from . import model_bundle, process_guard, split_tags, workspace_config
+from . import model_bundle, process_guard, split_tags, tasks, workspace_config
 from .workspace_manager import (
     DATASETS_ROOT, CONFIGS_ROOT, BASE_DIR, IMAGE_EXTENSIONS,
     next_instance_name, existing_classes_for_workspace, list_workspaces,
 )
-from .annotation_io import build_voc_xml, prettify_xml, _yolo_lines_from_annotations
+from .annotation_io import write_label
 
 CLASS_LIST_FILENAMES = {"classes.txt", "obj.names"}
 VIDEO_EXTENSIONS = (".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg")
@@ -302,11 +301,11 @@ def check_model_folder(scan, workspace_name):
         raise ValueError("A training is running in this workspace: stop it before a model folder is put in it.")
 
 
-def install_model_folder(scan, workspace_name):
-    """Put the model folder of the scan (the most advanced one) into models/<workspace>; the summary, or None."""
+def install_model_folder(scan, workspace_name, task=tasks.DEFAULT):
+    """Put the model folder of the scan (the most advanced one) into models/<workspace>/<task>; the summary, or None."""
     if not scan["model_folders"]:
         return None
-    return model_bundle.install(scan["model_folders"][0][0], os.path.join(BASE_DIR, "models", workspace_name), workspace_name)
+    return model_bundle.install(scan["model_folders"][0][0], tasks.models_dir(BASE_DIR, workspace_name, task), workspace_name)
 
 
 def sanitize_skip_frames(value):
@@ -546,7 +545,7 @@ def _image_size(path):
 #  backfills YOLO labels from it.
 # ============================================================
 
-def _import_voc_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, progress_cb, done, total,
+def _import_voc_annotations(scan, task, labels_dir, class_order, rename_map, progress_cb, done, total,
                             locked=False, skipped=None, scales=None):
     from .annotation_io import _parse_voc_size, _parse_voc_objects
 
@@ -592,37 +591,24 @@ def _import_voc_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, pr
         except ET.ParseError:
             return False, left_out
         boxes, polygons = _parse_voc_objects(root)
-        size = _parse_voc_size(root)
+        size = _parse_voc_size(root)                 # (height, width) or None
         new_base = rename_map.get(base, base)
         if locked:
             boxes, polygons = _drop_unknown(boxes, polygons, fixed, left_out)
-            for obj in list(root.findall("object")):
-                if obj.find("name").text not in fixed:
-                    root.remove(obj)
-
-        # Keep <filename> in sync with the renamed image, so the XML we
-        # write doesn't point at a file that no longer exists under that name.
-        filename_elem = root.find("filename")
-        if filename_elem is not None:
-            ext = os.path.splitext(scan["images"][base])[1]
-            filename_elem.text = new_base + ext
+        if size is None:                             # a VOC file without a size: the picture tells it
+            found = _image_size(scan["images"][base])
+            size = (found[1], found[0]) if found else None
         scale = scales.get(base)
-        if scale:                                    # the picture was made smaller: the XML is written again at its size
+        if scale and size is not None:               # the picture was made smaller: the pixels move with it
             sx, sy, nw, nh = scale
             boxes, polygons = _scale_objects(boxes, polygons, sx, sy)
             size = (nh, nw)
-            root = build_voc_xml(new_base + os.path.splitext(scan["images"][base])[1], (nh, nw, 3), boxes, polygons)
-
-        with open(os.path.join(voc_dir, new_base + ".xml"), "w", encoding="utf-8") as f:
-            f.write(prettify_xml(root))
-
-        if size is not None:
-            h, w = size
-            lines = _yolo_lines_from_annotations(boxes, polygons, class_order, w, h)
-            with open(os.path.join(yolo_dir, new_base + ".txt"), "w", encoding="utf-8") as f:
-                f.write("\n".join(lines))
-            return True, left_out
-        return False, left_out
+        if size is None:
+            return False, left_out
+        h, w = size
+        write_label(labels_dir, new_base + os.path.splitext(scan["images"][base])[1], task, w, h, boxes, polygons,
+                    class_order)
+        return True, left_out
 
     for ok, left_out in _parallel(convert, readable, say("Converting annotations:"), ""):
         annotated += 1 if ok else 0
@@ -638,7 +624,7 @@ def _import_voc_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, pr
 #  to the absolute-pixel VOC XML Jelibox's editor expects.
 # ============================================================
 
-def _import_yolo_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, progress_cb, done, total,
+def _import_yolo_annotations(scan, task, labels_dir, class_order, rename_map, progress_cb, done, total,
                              locked=False, skipped=None, scales=None):
     scales = scales or {}
     yolo_class_names = _parse_yolo_class_names(scan["yolo_classes_file"])
@@ -712,16 +698,9 @@ def _import_yolo_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, p
                 polygons.append([points, cls])
 
         new_base = rename_map.get(base, base)
-        ext = os.path.splitext(img_path)[1]
-        img_name = new_base + ext
-        ann = build_voc_xml(img_name, (h, w, 3), boxes, polygons)
-        with open(os.path.join(voc_dir, new_base + ".xml"), "w", encoding="utf-8") as f:
-            f.write(prettify_xml(ann))
         # written again (not copied): the file's class numbers follow the SOURCE dataset's order,
         # the workspace's own class list decides here
-        lines = _yolo_lines_from_annotations(boxes, polygons, class_order, w, h)
-        with open(os.path.join(yolo_dir, new_base + ".txt"), "w", encoding="utf-8") as f:
-            f.write("\n".join(lines))
+        write_label(labels_dir, new_base + os.path.splitext(img_path)[1], task, w, h, boxes, polygons, class_order)
         return "ok", left_out
 
     annotated = 0
@@ -788,7 +767,7 @@ def _load_coco_files(paths):
     return merged
 
 
-def _import_coco_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, progress_cb, done, total,
+def _import_coco_annotations(scan, task, labels_dir, class_order, rename_map, progress_cb, done, total,
                              locked=False, skipped=None, scales=None):
     scales = scales or {}
     coco_data = _load_coco_files(scan["coco"])
@@ -835,15 +814,7 @@ def _import_coco_annotations(scan, voc_dir, yolo_dir, class_order, rename_map, p
             boxes, polygons = _scale_objects(boxes, polygons, sx, sy)
 
         new_base = rename_map.get(base, base)
-        ext = os.path.splitext(img_path)[1]
-        img_name = new_base + ext
-        ann = build_voc_xml(img_name, (h, w, 3), boxes, polygons)
-        with open(os.path.join(voc_dir, new_base + ".xml"), "w", encoding="utf-8") as f:
-            f.write(prettify_xml(ann))
-
-        lines = _yolo_lines_from_annotations(boxes, polygons, class_order, w, h)
-        with open(os.path.join(yolo_dir, new_base + ".txt"), "w", encoding="utf-8") as f:
-            f.write("\n".join(lines))
+        write_label(labels_dir, new_base + os.path.splitext(img_path)[1], task, w, h, boxes, polygons, class_order)
         annotated += 1
 
         done += 1
@@ -874,12 +845,12 @@ def _drop_unknown(boxes, polygons, fixed, skipped):
 # ============================================================
 
 def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None, classes=None,
-                   skip_frames=DEFAULT_SKIP_FRAMES, extra_folders=(), shrink=None, split=None):
+                   skip_frames=DEFAULT_SKIP_FRAMES, extra_folders=(), shrink=None, split=None, task=tasks.DEFAULT):
     """
     Import an external folder (any layout, searched recursively) as a new
     datasetsInput/<workspace>-<N> instance, converting whichever single
-    annotation format it contains (or none) into Jelibox's native VOC XML +
-    YOLO label storage.
+    annotation format it contains (or none) into the YOLO labels of `task`
+    (annotations/<task>/<workspace>/); a workspace without that task gets it.
 
     If `prefix` is given, every imported image (and its matching annotation
     file) is renamed to "<prefix><N>" in sorted order - e.g. prefix "test-"
@@ -934,11 +905,11 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
             raise ValueError("The folder holds a saved model but no pictures. Add the dataset's pictures in the same upload, "
                              "or use Add Instance on an existing workspace.")
         check_model_folder(scan, workspace_name)
-        model = install_model_folder(scan, workspace_name)
+        model = install_model_folder(scan, workspace_name, task)
         return {"instance_name": None, "image_count": 0, "frames": 0, "videos": 0, "video_errors": [], "skip_frames": skip,
                 "annotated_count": 0, "format": None, "classes": [], "skipped": {}, "duplicates": 0, "model": model}
     check_model_folder(scan, workspace_name)
-    if scan["model_folders"] and not classes and not existing_classes_for_workspace(workspace_name):
+    if scan["model_folders"] and not classes and not existing_classes_for_workspace(workspace_name, task):
         classes = list(scan["model_folders"][0][1].get("classes") or []) or classes    # the saved run knows the class order
 
     fmt = detect_dataset_format(scan)  # raises on conflicting formats
@@ -948,11 +919,9 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
 
     instance_name = next_instance_name(workspace_name)
     dest_images = os.path.join(DATASETS_ROOT, instance_name)
-    voc_dir = os.path.join(BASE_DIR, "vocdataset", workspace_name)
-    yolo_dir = os.path.join(BASE_DIR, "YOLOdataset", workspace_name, "labels")
+    labels_dir = tasks.labels_dir(BASE_DIR, task, workspace_name)
     os.makedirs(dest_images, exist_ok=True)
-    os.makedirs(voc_dir, exist_ok=True)
-    os.makedirs(yolo_dir, exist_ok=True)
+    os.makedirs(labels_dir, exist_ok=True)
 
     n_images = len(scan["images"])
     probes = probe_videos(scan["videos"]) if scan["videos"] else []
@@ -982,7 +951,7 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
                       "", min(IO_WORKERS, max(2, (os.cpu_count() or 2) * 2)) if shrink else None)    # decoding pictures is CPU work and memory
     done += n_images
 
-    existing = existing_classes_for_workspace(workspace_name)
+    existing = existing_classes_for_workspace(workspace_name, task)
     locked = bool(existing)
     frames_saved, videos_read, video_errors = 0, 0, []
     used_names = set(rename_map.get(b, b) for b in scan["images"])
@@ -1025,16 +994,16 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
 
     if fmt == "voc":
         class_order, annotated, done = _import_voc_annotations(
-            scan, voc_dir, yolo_dir, class_order, rename_map, progress_cb, done, total, locked, skipped, scales)
+            scan, task, labels_dir, class_order, rename_map, progress_cb, done, total, locked, skipped, scales)
     elif fmt == "yolo":
         class_order, annotated, done = _import_yolo_annotations(
-            scan, voc_dir, yolo_dir, class_order, rename_map, progress_cb, done, total, locked, skipped, scales)
+            scan, task, labels_dir, class_order, rename_map, progress_cb, done, total, locked, skipped, scales)
     elif fmt == "coco":
         class_order, annotated, done = _import_coco_annotations(
-            scan, voc_dir, yolo_dir, class_order, rename_map, progress_cb, done, total, locked, skipped, scales)
+            scan, task, labels_dir, class_order, rename_map, progress_cb, done, total, locked, skipped, scales)
 
-    if class_order and not locked:
-        workspace_config.set_classes(workspace_name, class_order)
+    if not locked:                                            # also gives the workspace the task when it is new
+        workspace_config.set_classes(workspace_name, class_order, task)
 
     brought = {rename_map.get(b, b): t for b, t in split_tags_of(scan).items()}
     store = split_tags.Tags(split_tags.path_for(BASE_DIR, workspace_name))
@@ -1060,7 +1029,7 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
         "classes": class_order,
         "skipped": skipped,
         "duplicates": scan["duplicates"],
-        "model": install_model_folder(scan, workspace_name),
+        "model": install_model_folder(scan, workspace_name, task),
         "split_tags": tagged if tagged is not None else (split_tags.count(brought.values()) if brought else None),
         "split_from_folder": split_tags.count(brought.values()) if brought else None,
         "shrink": {**shrink, "resized": len(scales), "from_bytes": sum(s[0] for s in sizes), "to_bytes": sum(s[1] for s in sizes)} if shrink else None,

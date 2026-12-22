@@ -15,14 +15,14 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from .. import assistant_modes, workspace_manager as wm
+from .. import assistant_modes, tasks, workspace_manager as wm
 from .. import workspace_config as wcfg
 from ..assistant_providers import AssistantError
 from ..auto_annotate import run_batch
 from . import agent_checks, agent_tools, agent_view, assistant
 from .agent_runs import AgentRuns
 from .agent_tokens import AgentTokens
-from .editing import Conflict, EditError, Workspace
+from .editing import Conflict, EditError, Workspace, task_from
 
 
 def fail(message, status=400, **extra):
@@ -59,7 +59,7 @@ def routes(guard, jobs, base_dir, tokens):
         if error:
             return error
         try:
-            ws = await run_in_threadpool(Workspace, base_dir, request.path_params["instance"])
+            ws = await run_in_threadpool(Workspace, base_dir, request.path_params["instance"], task_from(request))
             if user.get("agent") and not AgentTokens.allows(user["agent"], ws.name):
                 return fail("This agent token may not use that workspace.", 403)
             result = await run_in_threadpool(work, ws, user)
@@ -83,11 +83,12 @@ def routes(guard, jobs, base_dir, tokens):
                 if user.get("agent") and not AgentTokens.allows(user["agent"], name):
                     continue
                 for instance in instances:
-                    ws = Workspace(base_dir, instance)
-                    images = ws.images()
-                    rows.append({"instance": instance, "workspace": name, "images": len(images),
-                                 "annotated": len(ws.annotated()), "classes": ws.classes.get_classes(),
-                                 "write": bool(user["agent"]["write"]) if user.get("agent") else True})
+                    for task in [t for t in wcfg.tasks_of(name) if t in tasks.READY]:
+                        ws = Workspace(base_dir, instance, task)
+                        images = ws.images()
+                        rows.append({"instance": f"{instance}@{task}", "workspace": name, "task": task, "images": len(images),
+                                     "annotated": len(ws.annotated()), "classes": ws.classes.get_classes(),
+                                     "write": bool(user["agent"]["write"]) if user.get("agent") else True})
             return {"datasets": rows}
         return JSONResponse(await run_in_threadpool(work))
 
@@ -218,7 +219,7 @@ def routes(guard, jobs, base_dir, tokens):
             if runs.meta(run).get("finished"):
                 raise EditError("This run is finished. Start a new one.")
             # prompts go to YOLOE when that is the mode chosen on the front menu, else to YOLO-World
-            newer = bool(data.get("prompts")) and assistant_modes.get_mode() == assistant_modes.MODE_YOLOE
+            newer = bool(data.get("prompts")) and assistant_modes.get_mode(ws.task) == assistant_modes.MODE_YOLOE
             ctx = assistant.Ctx(ws, mode=assistant_modes.MODE_YOLOE if newer
                                 else assistant_modes.MODE_YOLO_WORLD if data.get("prompts") else None)
             block = "yoloe" if ctx.provider == wcfg.PROVIDER_YOLOE else "yolo_world"
@@ -329,7 +330,7 @@ def routes(guard, jobs, base_dir, tokens):
         def work(ws, user):
             runs = AgentRuns(ws)
             if action == "accept":
-                out = runs.accept(run, names, remember=lambda path, boxes, polys: assistant.sam_store(ws.name).remember(path, boxes, polys))
+                out = runs.accept(run, names, remember=lambda path, boxes, polys: assistant.sam_store(assistant.store_key(ws)).remember(path, boxes, polys))
             else:
                 out = runs.revert(run, names)
             out["meta"] = runs.meta(run)

@@ -11,7 +11,7 @@ from starlette.routing import Route
 
 from ..assistant_providers import AssistantError
 from . import assistant
-from .editing import EditError, Workspace
+from .editing import EditError, Workspace, task_from
 
 
 def fail(message, status=400, **extra):
@@ -33,7 +33,7 @@ def routes(guard, jobs, base_dir):
         if error:
             return error
         try:
-            ws = await run_in_threadpool(Workspace, base_dir, request.path_params["instance"])
+            ws = await run_in_threadpool(Workspace, base_dir, request.path_params["instance"], task_from(request))
             result = await run_in_threadpool(work, ws, user)
         except assistant.Busy as exc:
             return fail(str(exc), 409, busy=True)
@@ -82,10 +82,10 @@ def routes(guard, jobs, base_dir):
             if data.get("action") == "load":
                 added = assistant.load_labeled(ws)
             elif data.get("action") == "forget":
-                assistant.forget_references(ws.name)
+                assistant.forget_references(assistant.store_key(ws))
             else:
                 raise EditError("Unknown action.")
-            return {"added": added, "references": len(assistant.sam_store(ws.name))}
+            return {"added": added, "references": len(assistant.sam_store(assistant.store_key(ws)))}
         return await call(request, work)
 
     async def infer(request):

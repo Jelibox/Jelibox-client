@@ -1,9 +1,9 @@
 // Jelibox web page: sign in, workspace list, mode menu, users. Plain JavaScript, nothing to build.
 
 const app = document.getElementById('app');
-const state = { user: null, workspaces: [], selected: null, open: new Set(), mode: null, modes: [] };
+const state = { user: null, workspaces: [], selected: null, open: new Set(), mode: null, modes: [], tasks: [], task: null };
 
-import { h, api, toast, dialog, theme, setTheme, whenSignedOut, watchJob, pickServer } from './ui.js';
+import { h, api, toast, dialog, confirmBox, theme, setTheme, whenSignedOut, watchJob, pickServer, setTask } from './ui.js';
 import { openEditor } from './editor.js';
 import { splitBar } from './export.js';
 import { openAnalyze } from './analyze.js';
@@ -157,13 +157,73 @@ function manageUsers() {
   draw().catch((e) => { box.textContent = e.message; });
 }
 
+// ------------------------------------------------------------------ tasks
+const taskOf = (id) => state.tasks.find((t) => t.id === id);
+const taskTitle = (id) => (taskOf(id) || { title: id }).title;
+const TASK_NOTES = {
+  detection: 'Boxes around every object. What most models learn from.',
+  segmentation: 'The outline of every object (polygons).',
+  pose: 'Points on every object (a skeleton), like joints of a person.',
+  classification: 'One class for the whole picture.',
+};
+
+function taskPicker() {
+  const last = localStorage.getItem('jelibox-task');
+  const tiles = state.tasks.map((t) => {
+    const n = state.workspaces.filter((w) => (w.tasks || []).includes(t.id)).length;
+    return h('button', {
+      class: 'task-tile' + (t.id === last ? ' on' : ''), style: `--task:${t.color}`, disabled: !t.ready,
+      onclick: () => { location.hash = '#/' + t.id; },
+    }, h('b', {}, t.title), h('span', {}, TASK_NOTES[t.id] || ''),
+      h('em', {}, t.ready ? `${n} workspace${n === 1 ? '' : 's'}` : 'Coming in a next version'));
+  });
+  return h('div', { style: 'height:100%' }, header('TASKS'),
+    h('div', { class: 'task-page' }, h('h2', {}, 'What do you want to annotate?'),
+      h('div', { class: 'task-grid' }, tiles)));
+}
+
+function copyToTask(ws) {
+  const target = state.task;
+  const shapes = ['detection', 'segmentation'];
+  const other = shapes.find((t) => t !== target && (ws.tasks || []).includes(t));
+  const source = shapes.includes(target) && other ? other : (ws.tasks || [])[0];
+  const how = !source ? 'It has no annotations yet: it starts empty, with its classes.'
+    : source === 'segmentation' && target === 'detection' ? 'Its outlines become boxes (the box around each polygon).'
+    : source === 'detection' && target === 'segmentation' ? 'Its boxes become 4-point polygons.'
+    : `Its ${taskTitle(source)} annotations stay there; this task starts empty, with the same classes.`;
+  confirmBox(`Copy ${ws.name} to ${taskTitle(target)}?`,
+    `No picture is copied: the workspace keeps one set of pictures and gets ${taskTitle(target)} annotations of its own. ${how}`,
+    'Copy').then(async (ok) => {
+    if (!ok) return;
+    try {
+      const r = await api(`workspaces/${encodeURIComponent(ws.name)}/tasks`, 'POST', { task: target, source });
+      toast(r.labels ? `Copied: ${r.labels} annotation file(s) converted.` : 'Copied.');
+      state.selected = ws.name; await reloadWorkspaces();
+    } catch (err) { toast(err.message); }
+  });
+}
+
 function workspaceTree() {
-  const side = h('div', { class: 'side' }, h('h4', {}, 'WORKSPACES'));
-  if (!state.workspaces.length) side.append(h('p', { class: 'muted', style: 'margin:10px' }, 'No workspace yet. Use "+ Add Workspace".'));
+  const side = h('div', { class: 'side split' });
+  const mine = state.workspaces.filter((w) => (w.tasks || []).includes(state.task));
+  const others = state.workspaces.filter((w) => !(w.tasks || []).includes(state.task));
+  const top = h('div', { class: 'side-part' }, h('h4', {}, taskTitle(state.task).toUpperCase()));
+  const bottom = h('div', { class: 'side-part others' }, h('h4', {}, 'OTHER WORKSPACES'),
+    h('p', { class: 'muted hint' }, 'Other tasks, or from an older Jelibox. Copy one here to annotate it for this task: its pictures are shared, not copied.'));
+  side.append(top, bottom);
+  if (!mine.length) top.append(h('p', { class: 'muted', style: 'margin:10px' }, `No workspace in ${taskTitle(state.task)} yet. Use "+ Add Workspace", or copy one from below.`));
+  if (!others.length) bottom.append(h('p', { class: 'muted', style: 'margin:10px' }, 'None.'));
+  for (const ws of others) {
+    bottom.append(h('div', { class: 'ws' }, h('div', { class: 'ws-row other' },
+      h('span', { class: 'name' }, ws.name),
+      h('span', { class: 'chips' }, (ws.tasks || []).length ? ws.tasks.map((t) => h('i', { class: 'chip', style: `--task:${(taskOf(t) || {}).color || '#888'}`, title: taskTitle(t) }, taskTitle(t).replace('Object ', '').replace('Image ', '')))
+        : h('i', { class: 'chip none' }, 'no task')),
+      h('button', { class: 'btn small', title: `Annotate ${ws.name} for ${taskTitle(state.task)} too`, onclick: () => copyToTask(ws) }, 'Copy here'))));
+  }
   const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
-  for (const ws of state.workspaces) {
+  for (const ws of mine) {
     const open = state.open.has(ws.name);
-    side.append(h('div', { class: 'ws' },
+    top.append(h('div', { class: 'ws' },
       h('div', {
         class: 'ws-row' + (state.selected === ws.name ? ' sel' : ''),
         onclick: () => {
@@ -175,7 +235,7 @@ function workspaceTree() {
         h('button', { class: 'icon', title: 'Add a dataset to this workspace', onclick: stop(() => addWorkspace(ws.name)) }, '+'),
         h('button', { class: 'icon danger', title: 'Delete this workspace', onclick: stop(() => confirmDelete(ws.name)) }, '🗑'),
         h('span', { class: 'count' }, ws.counted ? ws.images : '')),
-      open ? ws.instances.map((i) => h('div', { class: 'inst-row', title: 'Open in the annotation editor', onclick: () => { location.hash = '#/ws/' + encodeURIComponent(i.name); } },
+      open ? ws.instances.map((i) => h('div', { class: 'inst-row', title: 'Open in the annotation editor', onclick: () => { location.hash = `#/${state.task}/ws/` + encodeURIComponent(i.name); } },
         h('span', { class: 'name' }, i.name),
         h('button', { class: 'icon danger', title: 'Delete this dataset', onclick: stop(() => confirmDelete(ws.name, i.name)) }, '🗑'),
         h('span', { class: 'count' }, i.images == null ? 'not counted' : i.images))) : null));
@@ -192,7 +252,7 @@ async function confirmDelete(name, instance) {
   const what = instance ? `the dataset "${instance}"` : `the whole workspace "${name}"`;
   const detail = instance
     ? 'Its pictures and the annotations that belong only to them are deleted.'
-    : `${info.instances.length} dataset folder(s), ${info.image_count} picture(s), ${info.xml_count} annotation file(s) and the class list are deleted. Trained models and exports are kept.`;
+    : `${info.instances.length} dataset folder(s), ${info.image_count} picture(s), ${info.label_count} annotation file(s) and the class lists are deleted. Trained models and exports are kept.`;
   const box = h('div', {}, h('p', {}, `Delete ${what}?`), h('p', { class: 'muted' }, detail),
     h('div', { class: 'note' }, 'This cannot be undone. Make a copy first if you may need it again.'));
   const overlay = dialog('Delete', box);
@@ -411,25 +471,31 @@ function addWorkspace(existing) {
     h('button', { class: 'btn', onclick: async () => { if (reading) { api(`jobs/${reading}/cancel`, 'POST', {}).catch(() => {}); reading = null; } await discard(); overlay.remove(); } }, 'Cancel'), addNow, create));
 }
 
+function header(small, ...middle) {
+  return h('div', { class: 'header' },
+    h('div', { class: 'brand' }, h('img', { src: '/static/jelibox.svg', alt: '' }),
+      h('div', {}, h('b', {}, 'Jelibox'), h('small', {}, small))),
+    ...middle,
+    h('div', { class: 'spacer' }),
+    h('span', { class: 'who' }, state.user.name),
+    state.user.admin ? h('button', { class: 'btn', onclick: manageUsers }, 'Users') : null,
+    h('button', { class: 'btn', onclick: () => passwordDialog() }, 'Password'),
+    h('button', { class: 'btn', onclick: toggleTheme }, theme() === 'dark' ? 'Light' : 'Dark'),
+    h('button', { class: 'btn ghost', onclick: signOut }, 'Sign out'));
+}
+
 function workspacesView() {
-  const analyzable = state.workspaces.some((w) => w.name === state.selected);
+  const analyzable = state.workspaces.some((w) => w.name === state.selected && (w.tasks || []).includes(state.task));
   return h('div', { style: 'height:100%' },
-    h('div', { class: 'header' },
-      h('div', { class: 'brand' }, h('img', { src: '/static/jelibox.svg', alt: '' }),
-        h('div', {}, h('b', {}, 'Jelibox'), h('small', {}, 'WORKSPACES'))),
+    header('WORKSPACES',
+      h('button', { class: 'task-chip', style: `--task:${(taskOf(state.task) || {}).color}`, title: 'Choose another task', onclick: () => { location.hash = ''; } }, '◂ ' + taskTitle(state.task)),
       h('button', { class: 'btn', onclick: chooseMode }, 'Mode: ' + modeTitle()),
       h('button', { class: 'btn', onclick: refresh }, 'Refresh'),
       h('button', { class: 'btn primary', onclick: () => addWorkspace(null) }, '+ Add Workspace'),
       h('button', {
         class: 'btn', disabled: !analyzable, title: analyzable ? `Charts and numbers of "${state.selected}"` : 'Select a workspace first',
         onclick: () => openAnalyze(state.selected),
-      }, 'Analyze'),
-      h('div', { class: 'spacer' }),
-      h('span', { class: 'who' }, state.user.name),
-      state.user.admin ? h('button', { class: 'btn', onclick: manageUsers }, 'Users') : null,
-      h('button', { class: 'btn', onclick: () => passwordDialog() }, 'Password'),
-      h('button', { class: 'btn', onclick: toggleTheme }, theme() === 'dark' ? 'Light' : 'Dark'),
-      h('button', { class: 'btn ghost', onclick: signOut }, 'Sign out')),
+      }, 'Analyze')),
     h('div', { class: 'shell' }, workspaceTree(),
       h('div', { class: 'stage' }, monitorPanel(), h('div', { class: 'welcome' },
         h('img', { src: '/static/jelibox.svg', alt: '' }), h('h1', {}, 'Jelibox'),
@@ -450,8 +516,7 @@ async function start() {
   if (state.user) {
     try {
       state.workspaces = (await api('workspaces')).workspaces;
-      const m = await api('mode');
-      state.mode = m.mode; state.modes = m.modes;
+      state.tasks = (await api('tasks')).tasks;
     } catch (err) { toast(err.message); }
   }
   render();
@@ -459,18 +524,36 @@ async function start() {
 
 let leaveEditor = null;
 
+async function loadMode() {
+  try { const m = await api('mode'); state.mode = m.mode; state.modes = m.modes; } catch (err) { toast(err.message); return; }
+  if (!/\/ws\//.test(location.hash) && state.task) render();
+}
+
 function render() {
   if (leaveEditor) { leaveEditor(); leaveEditor = null; }
   if (!state.user || state.user.must_change) {
     app.replaceChildren(!state.user ? loginView() : passwordView(true));
     return;
   }
-  const match = /^#\/ws\/([^/]+)$/.exec(location.hash);
-  if (match) {
-    const instance = decodeURIComponent(match[1]);
+  const old = /^#\/ws\/([^/]+)$/.exec(location.hash);                // a 2.x link: the first task
+  if (old) { location.replace(`#/detection/ws/${old[1]}`); return; }
+  const route = /^#\/([a-z]+)(?:\/ws\/([^/]+))?$/.exec(location.hash);
+  const task = route && state.tasks.some((t) => t.id === route[1] && t.ready) ? route[1] : null;
+  if (task !== state.task) {
+    state.task = task; setTask(task);
+    if (task) {
+      localStorage.setItem('jelibox-task', task);
+      document.documentElement.style.setProperty('--task', taskOf(task).color);
+      loadMode();                                                     // the Label Assistant mode of this task
+    }
+  }
+  if (!task) { app.replaceChildren(taskPicker()); return; }
+  if (route[2]) {
+    const instance = decodeURIComponent(route[2]);
     app.replaceChildren();
     leaveEditor = openEditor(app, instance, {
-      home: () => { location.hash = ''; },
+      task, taskTitle: taskTitle(task),
+      home: () => { location.hash = '#/' + task; },
       toggleTheme: () => { setTheme(theme() === 'dark' ? 'light' : 'dark'); },
       user: state.user,
     });

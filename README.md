@@ -66,7 +66,7 @@ Select a workspace and press **Analyze** for a dashboard of objects per class, s
 
 ### Export augmented, and keep it where you want
 
-**Split tags.** Every picture carries the tag **train**, **valid** or **test**, so the same picture lands in the same part in every training and every export (like Roboflow). The tags are saved in `YOLOdataset/<workspace>/splits.json`. **Add Workspace asks for the split** (a colour bar, 70 / 20 / 10 by default, and a Mix box): every picture that comes in gets its part right then, in order (the first pictures train, then valid, then test, so the near-duplicate frames of a video stay together) or mixed. Pictures that arrive with a split of their own (a Jelibox export, or train / valid / test folders) keep it. You can also tag by hand: the web annotation editor has a **Split tag** box above the classes (Train / Valid / Test; the lit button is the saved tag, click it again to take it off). The Train window shows the split the pictures have now and **trains on it**; a picture without a split (from an older version) trains. **Re-split** gives every picture of the workspace a new split at the shares you choose, in order or mixed (the old tags are replaced, it asks first). Export Dataset uses the tags too, and its shares only decide for pictures that have none.
+**Split tags.** Every picture carries the tag **train**, **valid** or **test**, so the same picture lands in the same part in every training and every export (like Roboflow). The tags are saved in `annotations/splits/<workspace>.json` and are the same for every task of the workspace. **Add Workspace asks for the split** (a colour bar, 70 / 20 / 10 by default, and a Mix box): every picture that comes in gets its part right then, in order (the first pictures train, then valid, then test, so the near-duplicate frames of a video stay together) or mixed. Pictures that arrive with a split of their own (a Jelibox export, or train / valid / test folders) keep it. You can also tag by hand: the web annotation editor has a **Split tag** box above the classes (Train / Valid / Test; the lit button is the saved tag, click it again to take it off). The Train window shows the split the pictures have now and **trains on it**; a picture without a split (from an older version) trains. **Re-split** gives every picture of the workspace a new split at the shares you choose, in order or mixed (the old tags are replaced, it asks first). Export Dataset uses the tags too, and its shares only decide for pictures that have none.
 
 **Export Dataset** writes YOLO, Pascal VOC or COCO with a train / valid / test split, and the folder gets a `jelibox_splits.json` saying which picture went where: **Add Workspace** reads it back (or, for a folder from another tool, the `train/`, `valid/` and `test/` folder names), so a dataset keeps its split when it moves to another Jelibox. **Preprocessing** (Auto-Orient, Resize) and a visual **augmentation** picker work like Roboflow's: every augmentation (flip, 90° rotate, rotation, shear, grayscale, hue, saturation, brightness, exposure, contrast, blur, motion blur, noise, cutout, JPEG) is a tile with a preview from your own pictures, and clicking it opens a settings window with examples. Boxes and polygons move together with the picture, you choose how many outputs each training image becomes, and a seed makes it repeatable. The same picker is in the full YOLO **Train** window, so you can train on an augmented version without exporting (the augmentations Ultralytics already does are greyed out there). **Save to** lets you export to any folder, for example an HDD, so finished datasets stay off your SSD: each export becomes a new `<workspace>-v<N>` folder and nothing is ever overwritten.
 
@@ -162,7 +162,7 @@ Claude Code can **list datasets and pictures, read annotations, look at a pictur
 
 ## Modes
 
-When Jelibox starts it asks how it should annotate. The choice is remembered, shown in the **Mode** button of the workspace list and in the editor's header, and changed any time with that button. In every mode, **Label Assistant** opens that mode's settings, **Infer** opens the *Infer window*, where you choose **Single image** (the default) or **Full dataset**, and `G` runs the label assistant with that choice. New annotations are always *merged* into what is already on an image: an existing annotation wins over an overlapping prediction, and running it twice never stacks duplicates. The full-dataset run has a Stop button, can skip images that are already labelled (default) and writes the Pascal VOC XML and the YOLO label of every image it annotates.
+Every task has its own mode: the first time you open a task the mode of 2.x (or YOLO-World) is used, and the **Mode** button of the workspace list changes it for that task. In every mode, **Label Assistant** opens that mode's settings, **Infer** opens the *Infer window*, where you choose **Single image** (the default) or **Full dataset**, and `G` runs the label assistant with that choice. New annotations are always *merged* into what is already on an image: an existing annotation wins over an overlapping prediction, and running it twice never stacks duplicates. The full-dataset run has a Stop button, can skip images that are already labelled (default) and writes the label of every image it annotates.
 
 | Mode | What it does | What it needs |
 | --- | --- | --- |
@@ -298,45 +298,46 @@ Use the environment's `python` by its path as shown (the shortcuts do the same) 
 
 In polygon mode, click to add points, double-click or press `Enter` to finish, and right-click a point to delete it.
 
+## Tasks
+
+After you sign in, Jelibox asks **what you want to annotate**: **Object Detection** (boxes), **Object Segmentation** (outlines), **Pose** and **Image Classification** (Pose and Image Classification come in a next version). Everything you see then belongs to that task: the workspaces, the editor, the Label Assistant mode, Train, Export Dataset and Analyze. The colour of the task follows you in the header, and the task button there takes you back to the choice.
+
+One workspace can hold several tasks. Its pictures stay in one place and are never copied; every task keeps its own annotations, classes and trained model, so a detection export never mixes with a segmentation one. The workspace list is split in two: on top the workspaces of the task you chose, below the others (other tasks, or not yet in a task). **Copy here** on one of those adds the task to it: no picture is copied, and its annotations come along where that makes sense (outlines become boxes for Object Detection, boxes become 4-point polygons for Object Segmentation). In Object Detection the editor draws boxes only; in Object Segmentation a box you draw is kept as a 4-point polygon.
+
+**Updating from 2.x.** The first start of 3.0 moves the annotations to the new folders by itself: a workspace with boxes becomes Object Detection, one with polygons Object Segmentation, one with both gets both (nothing is lost). Split tags, Claude's runs and trained models move along. Every object is counted before and after; only when the numbers match are `vocdataset/` and `YOLOdataset/` zipped to `backup/annotations-v2.zip` and deleted, otherwise they are left as they are and the server log says why.
+
 ## Workspace Structure
 
-Jelibox keeps data, annotations, and models separated by workspace. Images are
-never copied - every format reads them straight from `datasetsInput/`:
+Jelibox keeps data, annotations, and models separated by workspace and task. Images are
+never copied - every task reads them straight from `datasetsInput/`:
 
 ```text
-datasetsInput/<workspace>-<index>/   Input images for annotation (read-only source)
-vocdataset/<workspace>/              Pascal VOC XML annotations
-YOLOdataset/<workspace>/labels/      YOLO .txt labels (keyed by image filename)
-YOLOdataset/<workspace>/splits.json  Split tags: the train / valid / test part of each picture (see Export Dataset)
-models/<workspace>/                  Trained YOLO models (and your head checkpoints)
-models/<workspace>/head_run/         Head training job, log and last head
-models/_huggingface/                 LocateAnything-3B download (shared by all workspaces)
-models/_detectors/                   Detector weights fetched for the Custom Model mode
-configs/<workspace>.json             Workspace classes and Label Assistant settings for every mode
-configs/_users.json                  Web version: accounts (password hashes)
-temp/downloads/                      Web version: exports waiting to be downloaded (removed after a few hours)
-temp/stream/                         Videos uploaded or downloaded for Stream (Clear cache empties it)
+datasetsInput/<workspace>-<index>/        Input images for annotation (shared by all tasks of the workspace)
+annotations/<task>/<workspace>/           YOLO .txt labels of one task (keyed by image filename)
+annotations/splits/<workspace>.json       Split tags: the train / valid / test part of each picture, for every task
+annotations/runs/<task>/<workspace>/      What Claude wrote, for review (see Claude)
+models/<workspace>/<task>/                Trained YOLO models of a task (and your head checkpoints)
+models/<workspace>/<task>/head_run/       Head training job, log and last head
+models/_huggingface/                      LocateAnything-3B download (shared by all workspaces)
+models/_detectors/                        Detector weights fetched for the Custom Model mode
+configs/<workspace>.json                  The tasks of the workspace: classes and Label Assistant settings of each
+configs/_users.json                       Web version: accounts (password hashes)
+backup/annotations-v2.zip                 The 2.x annotation folders, after the 3.0 update moved them
+temp/downloads/                           Web version: exports waiting to be downloaded (removed after a few hours)
+temp/stream/                              Videos uploaded or downloaded for Stream (Clear cache empties it)
 ```
 
-`YOLOdataset/<workspace>/` also doubles as scratch space during training: a
-`train/`, `val/`, and `data.yaml` are generated there temporarily and removed
-once training finishes.
+`<task>` is `detection` or `segmentation`. A label holds one line per object in YOLO format (detection:
+`class cx cy w h`; segmentation: `class x1 y1 x2 y2 ...`); an empty label is a picture saved with nothing in it
+(background), no label a picture not annotated yet.
 
-Every time a workspace is opened, Jelibox checks each Pascal VOC XML file in
-`vocdataset/<workspace>/` for a matching YOLO label and generates any that are
-missing. This keeps `YOLOdataset/` in sync automatically - including a
-one-time backfill for datasets annotated before this folder existed - without
-requiring you to re-save every image. Already-synced workspaces open
-instantly; only the first sync of a large, previously-unsynced dataset takes
-noticeably longer, and a progress screen is shown while it runs.
-
-Example workspace:
+Example workspace with both tasks:
 
 ```text
 datasetsInput/cat-2/
-vocdataset/cat/
-YOLOdataset/cat/
-models/cat/
+annotations/detection/cat/
+annotations/segmentation/cat/
+models/cat/detection/
 configs/cat.json
 ```
 
@@ -346,8 +347,8 @@ Jelibox supports:
 
 - Bounding boxes for YOLO object detection datasets
 - Polygons for segmentation workflows
-- Pascal VOC XML annotations in the `vocdataset/` workspace folder
-- YOLO labels in the `YOLOdataset/<workspace>/labels/` folder, paired with images from `datasetsInput/` at training/export time
+- YOLO labels per task in `annotations/<task>/<workspace>/`, paired with images from `datasetsInput/` at training/export time
+- Exports to YOLO, Pascal VOC XML and COCO JSON
 - COCO JSON YOLO exports with bounding boxes and polygon segmentations
 - Importing Pascal VOC, YOLO and COCO datasets (any folder layout) through **Add Workspace**
 
@@ -371,7 +372,7 @@ COCO exports use this structure:
 	└── instances_test.json
 ```
 
-The COCO exporter reads images from all indexed folders matching `datasetsInput/<workspace>-<index>/` and annotations from `vocdataset/<workspace>/`. The YOLO exporter does the same for images, pairing each one with its label in `YOLOdataset/<workspace>/labels/`.
+Every exporter reads images from all indexed folders matching `datasetsInput/<workspace>-<index>/` and the labels of the task you are in (`annotations/<task>/<workspace>/`); VOC and COCO are written from them.
 
 The standalone YOLOX conversion utility can be run with:
 

@@ -9,7 +9,7 @@ from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Route
 
 from . import chat_agent
-from .editing import EditError, Workspace
+from .editing import EditError, Workspace, task_from
 
 
 def fail(message, status=400, **extra):
@@ -51,7 +51,7 @@ def routes(guard, base_dir, chats):
             if not state["logged_in"]:
                 return None, fail("Claude Code is not signed in on this server.", 409, not_ready=True)
         try:
-            ws = await run_in_threadpool(Workspace, base_dir, request.path_params["instance"])
+            ws = await run_in_threadpool(Workspace, base_dir, request.path_params["instance"], task_from(request))
         except EditError as exc:
             return None, fail(str(exc), 404 if "does not exist" in str(exc) else 400)
         host, port = (request.scope.get("server") or ("127.0.0.1", 8420))[:2]

@@ -20,7 +20,7 @@ import threading
 import time
 
 from .. import dataset_import as di
-from .. import split_tags
+from .. import split_tags, tasks
 from .. import workspace_manager as wm
 from ..archive_support import find_archives, forget_stale, free_bytes, safe_parts, unpack_all     # free_bytes: the upload routes use it from here
 
@@ -181,7 +181,7 @@ def list_folder(path="", ext=""):
 
 
 # ------------------------------------------------------------------ what a folder holds
-def summarize(folder, workspace=None, progress=None, extra_folders=()):
+def summarize(folder, workspace=None, progress=None, extra_folders=(), task=None):
     """The facts Add Workspace shows after a folder is chosen. {"error": text} when it cannot be imported.
     `progress(done, total, text)` hears how far the reading is (it may raise to stop it)."""
     if not folder or not os.path.isdir(folder):
@@ -200,7 +200,7 @@ def summarize(folder, workspace=None, progress=None, extra_folders=()):
             return {"error": "The upload holds a saved model but no pictures. Add the dataset's pictures in the same upload, "
                              "or use Add Instance on an existing workspace."}
         return {"error": None, "images": 0, "videos": 0, "duplicates": 0, "format": None, "annotation_files": 0, "classes": {},
-                "yolo_unnamed": False, "video_frames": 0, "locked_classes": wm.existing_classes_for_workspace(workspace),
+                "yolo_unnamed": False, "video_frames": 0, "locked_classes": wm.existing_classes_for_workspace(workspace, task or tasks.DEFAULT),
                 "skipped_classes": [], "model": model}
     try:
         fmt = di.detect_dataset_format(scan) if n_images else None
@@ -215,7 +215,7 @@ def summarize(folder, workspace=None, progress=None, extra_folders=()):
         "locked_classes": None, "skipped_classes": [], "model": model,
         "split_tags": (lambda brought: split_tags.count(brought.values()) if brought else None)(di.split_tags_of(scan)),
     }
-    locked = wm.existing_classes_for_workspace(workspace) if workspace else None
+    locked = wm.existing_classes_for_workspace(workspace, task or tasks.DEFAULT) if workspace else None
     if locked:
         out["locked_classes"] = locked
         out["skipped_classes"] = [c for c in found if c not in locked]

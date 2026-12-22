@@ -48,12 +48,19 @@ class Base(unittest.TestCase):
             if wc.exists(name):
                 os.remove(os.path.join(ctx.configs, name + ".json"))
 
-    def voc(self, name):
-        with open(os.path.join(ctx.root, "vocdataset", name_ws(self), name + ".xml")) as f:
-            return f.read()
+    def voc(self, name, task="detection"):
+        """The picture's annotations as VOC XML (what a VOC export writes), read from its label and its size."""
+        from utils import annotation_io as aio
+        ws = name_ws(self)
+        folder = [wm.instance_path(i) for i in wm.list_workspaces()[ws]]
+        picture = next(os.path.join(f, n) for f in folder for n in os.listdir(f) if os.path.splitext(n)[0] == name)
+        w, h = aio.image_size(picture)
+        boxes, polygons = aio.read_label(os.path.join(ctx.root, "annotations", task, ws), name + ".txt",
+                                         wc.get_classes(ws, task), w, h)
+        return aio.prettify_xml(aio.build_voc_xml(os.path.basename(picture), (h, w, 3), boxes, polygons))
 
-    def label(self, ws, name):
-        with open(os.path.join(ctx.root, "YOLOdataset", ws, "labels", name + ".txt")) as f:
+    def label(self, ws, name, task="detection"):
+        with open(os.path.join(ctx.root, "annotations", task, ws, name + ".txt")) as f:
             return f.read().split("\n")
 
 
@@ -97,7 +104,7 @@ class SplitTagTests(Base):
     the folder names of a dataset made by another tool."""
 
     def tags(self, ws):
-        return split_tags.Tags(os.path.join(ctx.root, "YOLOdataset", ws, "splits.json")).get()
+        return split_tags.Tags(os.path.join(ctx.root, "annotations", "splits", ws + ".json")).get()
 
     def split_folders(self):
         made = {}
@@ -274,14 +281,13 @@ class ManyFilesTests(Base):
         for parallel in (False, True):
             ws = self.workspace(f"{'par' if parallel else 'ser'}{len(self.made)}", ["dog", "cat"] if locked else None)
             result, calls = self.import_with(ws, parallel)
-            xml = self.tree(os.path.join(ctx.root, "vocdataset", ws))
-            labels = self.tree(os.path.join(ctx.root, "YOLOdataset", ws, "labels"))
+            labels = self.tree(os.path.join(ctx.root, "annotations", "detection", ws))
             pictures = sorted(os.listdir(os.path.join(ctx.datasets, result["instance_name"])))
-            results.append(({k: v for k, v in result.items() if k != "instance_name"}, xml, labels, pictures, calls))
-        (r1, x1, l1, p1, c1), (r2, x2, l2, p2, c2) = results
+            results.append(({k: v for k, v in result.items() if k != "instance_name"}, labels, pictures, calls))
+        (r1, l1, p1, c1), (r2, l2, p2, c2) = results
         self.assertEqual(r1, r2)
-        self.assertEqual((x1, l1, p1), (x2, l2, p2))
-        self.assertTrue(x1 and l1 and p1)
+        self.assertEqual((l1, p1), (l2, p2))
+        self.assertTrue(l1 and p1)
         return r1, c1, c2
 
     def test_voc_is_the_same_read_many_at_a_time(self):
@@ -429,11 +435,13 @@ class ShrinkTests(Base):
                     "<object><name>cat</name><type>polygon</type><polygon><point><x>20</x><y>10</y></point><point><x>100</x><y>10</y></point>"
                     "<point><x>100</x><y>50</y></point></polygon></object>"
                     "<object><name>bird</name><bndbox><xmin>1</xmin><ymin>1</ymin><xmax>9</xmax><ymax>9</ymax></bndbox></object></annotation>")
-        ws = self.workspace("shrunk_poly", ["cat"])
-        result = di.import_dataset(self.src, ws, shrink={"max_side": 100, "quality": 80})
-        xml = self.voc("img1")
-        self.assertIn("<x>10</x>", xml)
-        self.assertIn("<y>25</y>", xml)
+        ws = self.workspace("shrunk_poly")
+        wc.set_classes(ws, ["cat"], "segmentation")
+        result = di.import_dataset(self.src, ws, shrink={"max_side": 100, "quality": 80}, task="segmentation")
+        from utils import annotation_io as aio
+        _boxes, polygons = aio.read_label(os.path.join(ctx.root, "annotations", "segmentation", ws), "img1.txt", ["cat"], 100, 50)
+        self.assertEqual(polygons, [[[[10, 5], [50, 5], [50, 25]], "cat"]])
+        self.assertEqual(wc.tasks_of(ws), ["segmentation"])
         self.assertEqual(result["skipped"], {"bird": 1})
 
     def test_a_picture_smaller_than_the_limit_keeps_its_size_and_its_annotations(self):
@@ -513,7 +521,7 @@ class ModelFolderTests(Base):
         return model_bundle.build(os.path.join(scratch, "models", "old"), "old", into)
 
     def installed(self, ws):
-        return os.path.join(ctx.root, "models", ws, "yolo_run")
+        return os.path.join(ctx.root, "models", ws, "detection", "yolo_run")
 
     def test_pictures_and_a_model_folder_in_one_upload_make_the_workspace_and_install_the_run(self):
         make_images(self.src, count=2, size=SIZE)
@@ -741,8 +749,8 @@ class VideoTests(Base):
         self.assertEqual(sorted(os.listdir(folder)),
                          ["clip_f000000.jpg", "clip_f000010.jpg", "clip_f000020.jpg", "img1.png", "img2.png"])
         self.assertEqual((result["image_count"], result["frames"], result["annotated_count"]), (5, 3, 1))
-        voc_files = os.listdir(os.path.join(ctx.root, "vocdataset", ws))
-        self.assertEqual(voc_files, ["img1.xml"], "a picture cut from a video starts without annotations")
+        label_files = os.listdir(os.path.join(ctx.root, "annotations", "detection", ws))
+        self.assertEqual(label_files, ["img1.txt"], "a picture cut from a video starts without annotations")
 
     def test_a_prefix_numbers_the_frames_after_the_images(self):
         make_images(self.src, count=2, size=SIZE)

@@ -12,19 +12,23 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from .. import app_settings, process_guard, workspace_config
+from .. import app_settings, process_guard, tasks, workspace_config
 from .. import dataset_analysis as da
 from .. import workspace_manager as wm
 from . import analysis
+from .editing import task_from
 from .workspaces_api import body_of, change_lock, fail
 
 
 def routes(guard, jobs, base_dir):
     cache = analysis.Cache()
 
-    def read(name, progress=None):
+    def read(name, task, progress=None):
+        if task not in workspace_config.tasks_of(name):
+            raise ValueError(f"The workspace {name} has no {tasks.title(task)} annotations.")
         folders = {i: wm.instance_path(i) for i in wm.list_workspaces().get(name, [])}
-        return da.analyze(name, folders, os.path.join(base_dir, "vocdataset", name), progress)
+        return da.analyze(name, folders, tasks.labels_dir(base_dir, task, name),
+                          workspace_config.get_classes(name, task) or [], task, progress)
 
     def saved_limit():
         try:
@@ -51,8 +55,10 @@ def routes(guard, jobs, base_dir):
         except ValueError as exc:
             return fail(str(exc))
 
+        task = task_from(request) or (workspace_config.tasks_of(name) or [tasks.DEFAULT])[0]
+
         def work(job):
-            data = read(name, lambda done, total, text: job.progress(done, total, text))
+            data = read(name, task, lambda done, total, text: job.progress(done, total, text))
             job.progress(None, None, "Calculating ...")
             return {"token": cache.add(name, user["name"], data), "view": analysis.payload(data, size, mode, limit)}
 
@@ -107,11 +113,10 @@ def routes(guard, jobs, base_dir):
 
         def work(job):
             with change_lock:
-                result = da.remove_small(kept.data, os.path.join(base_dir, "YOLOdataset", name, "labels"),
-                                         workspace_config.get_classes(name) or [], size, mode, limit,
+                result = da.remove_small(kept.data, size, mode, limit,
                                          lambda done, total, text: job.progress(done, total, text))
                 job.progress(0, 0, "Reading the annotations again ...")
-                data = read(name)
+                data = read(name, kept.data.task)
             cache.replace(token, data)
             return {**result, "view": analysis.payload(data, size, mode, limit)}
 

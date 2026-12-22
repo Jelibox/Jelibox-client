@@ -93,7 +93,7 @@ class TrainBase(EditorBase):
         self.fail("the training did not end: " + json.dumps(self.client.get("/api/train").json())[:400])
 
     def job_file(self, folder):
-        with open(os.path.join(self.tmp, "models", "pets", folder, "job.json"), encoding="utf-8") as f:
+        with open(os.path.join(self.tmp, "models", "pets", "detection", folder, "job.json"), encoding="utf-8") as f:
             return json.load(f)
 
 
@@ -107,7 +107,10 @@ class InfoTests(TrainBase):
         self.assertEqual(info["taps"]["yolov9c.pt"], [15, 18, 21])
         self.assertIn(info["gpu"], (True, False, None))
         self.assertFalse(info["has_model"])
-        seg = self.client.get(self.url, params={"polygon": 1}).json()
+        self.assertEqual(self.client.get(self.url, params={"polygon": 1}).json()["task"], "detect")   # the task decides
+        from utils import workspace_config as wcfg
+        wcfg.add_task("pets", "segmentation", ["cat", "dog"])
+        seg = self.client.get(self.url, headers={"X-Jelibox-Task": "segmentation"}).json()
         self.assertEqual((seg["task"], seg["defaults"]["base"]), ("seg", "yolo11s-seg.pt"))
         self.assertTrue(all(m.endswith("-seg.pt") for m in seg["stock"]["yolo"]))
 
@@ -170,9 +173,9 @@ class RunTests(TrainBase):
         self.assertEqual(run["rows"][-1]["epoch"], 3)
         self.assertEqual(run["best_epoch"], 3)
         self.assertEqual((run["bar"]["done"], run["bar"]["total"]), (3, 3))
-        model = os.path.join(self.tmp, "models", "pets", "modelAssistant.pt")
+        model = os.path.join(self.tmp, "models", "pets", "detection", "modelAssistant.pt")
         self.assertEqual(open(model, "rb").read(), b"best-model")
-        self.assertEqual(run["final"]["installed"], "models/pets/modelAssistant.pt")
+        self.assertEqual(run["final"]["installed"], "models/pets/detection/modelAssistant.pt")
         self.assertIn("My trained model", run["final"]["text"])
         from utils import workspace_config as wcfg
         self.assertEqual(wcfg.get_assistant("pets")["provider"], "custom_model")
@@ -188,9 +191,9 @@ class RunTests(TrainBase):
         self.assertEqual(self.post(self.url, self.head()).status_code, 200)
         run = self.wait_end()
         self.assertEqual(run["final"]["title"], "Training finished")
-        self.assertEqual(open(os.path.join(self.tmp, "models", "pets", "head_best.pt"), "rb").read(), b"best-head")
+        self.assertEqual(open(os.path.join(self.tmp, "models", "pets", "detection", "head_best.pt"), "rb").read(), b"best-head")
         from utils import workspace_config as wcfg
-        self.assertEqual(wcfg.get_assistant("pets")["custom_head"]["head_path"], "models/pets/head_best.pt")
+        self.assertEqual(wcfg.get_assistant("pets")["custom_head"]["head_path"], "models/pets/detection/head_best.pt")
         self.assertEqual(self.job_file("head_run")["taps"], [15, 18, 21])
         self.assertEqual(run["rows"][-1]["f1"], 0.30000000000000004)
 
@@ -214,7 +217,7 @@ class RunTests(TrainBase):
         run = self.wait_end()
         self.assertEqual((run["final"]["kind"], run["final"]["title"]), ("error", "Training failed"))
         self.assertIn("out of memory", run["final"]["text"])
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "models", "pets", "modelAssistant.pt")))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "models", "pets", "detection", "modelAssistant.pt")))
 
     def test_finish_early_ends_properly_and_keeps_the_best(self):
         os.environ["FAKE_MODE"] = "wait"
@@ -228,8 +231,8 @@ class RunTests(TrainBase):
         self.assertTrue(res.json()["finishing"])
         run = self.wait_end()
         self.assertEqual(run["final"]["title"], "Finished early")
-        self.assertTrue(os.path.isfile(os.path.join(self.tmp, "models", "pets", "modelAssistant.pt")))
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "models", "pets", "yolo_run", "finish_early.flag")))
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp, "models", "pets", "detection", "modelAssistant.pt")))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "models", "pets", "detection", "yolo_run", "finish_early.flag")))
 
     def test_stop_now_kills_it_and_keeps_what_was_saved(self):
         os.environ["FAKE_MODE"] = "wait"
@@ -269,7 +272,7 @@ class RulesTests(TrainBase):
         self.wait_end()
 
     def test_replacing_a_trained_model_and_downloading_a_base_model_need_a_yes(self):
-        folder = os.path.join(self.tmp, "models", "pets")
+        folder = os.path.join(self.tmp, "models", "pets", "detection")
         os.makedirs(folder)
         open(os.path.join(folder, "modelAssistant.pt"), "wb").write(b"old")
         res = self.post(self.url, self.yolo(confirm=False))
@@ -290,7 +293,7 @@ class RulesTests(TrainBase):
         self.assertIn("github.com", first_use.json()["needs_confirm"]["message"])
 
     def test_an_existing_head_asks_before_it_is_replaced(self):
-        folder = os.path.join(self.tmp, "models", "pets")
+        folder = os.path.join(self.tmp, "models", "pets", "detection")
         os.makedirs(folder)
         open(os.path.join(folder, "head_best.pt"), "wb").write(b"old head")
         res = self.post(self.url, self.head(confirm=False))
@@ -315,7 +318,7 @@ class ResumeTests(TrainBase):
         super().setUp()
         self.save("a.png", bboxes=[[10, 10, 50, 50, "cat"]])
         self.save("b.png", bboxes=[[10, 10, 50, 50, "dog"], [60, 60, 90, 90, "cat"]])
-        self.run_dir = os.path.join(self.tmp, "models", "pets", "yolo_run")
+        self.run_dir = os.path.join(self.tmp, "models", "pets", "detection", "yolo_run")
 
     def fingerprint(self):
         from utils import head_data, workspace_manager as wm
@@ -459,8 +462,8 @@ class ResumeTests(TrainBase):
         self.assertEqual(self.resume().status_code, 200)
         self.wait_end()
         for leftover in ("modelAssistant.pt", "modelAssistant.prev.pt"):                   # what the fake run installed
-            if os.path.exists(os.path.join(self.tmp, "models", "pets", leftover)):
-                os.remove(os.path.join(self.tmp, "models", "pets", leftover))
+            if os.path.exists(os.path.join(self.tmp, "models", "pets", "detection", leftover)):
+                os.remove(os.path.join(self.tmp, "models", "pets", "detection", leftover))
         # the fake process does not pause, so say what the real job reports and look at how the manager words it
         run = self.trainer.run
         run.result = {"paused": True, "epochs_run": 4, "weights": os.path.join(self.run_dir, "train_run", "weights", "best.pt")}
@@ -468,7 +471,7 @@ class ResumeTests(TrainBase):
         final = self.trainer._ended_yolo(run)
         self.assertEqual((final["kind"], final["title"], final["installed"]), ("warn", "Paused - it can go on later", ""))
         self.assertIn("the session time ran out", final["text"])
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "models", "pets", "modelAssistant.pt")))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "models", "pets", "detection", "modelAssistant.pt")))
 
 
 if __name__ == "__main__":

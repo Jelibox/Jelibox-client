@@ -22,17 +22,17 @@ export dataset/*
 export model/*
 !export model/.gitignore
 
-YOLOdataset/*
-!YOLOdataset/.gitignore
+annotations/*
+!annotations/.gitignore
+
+backup/*
 
 models/*
 !models/.gitignore
 
-vocdataset/*
-!vocdataset/.gitignore
-
-YOLOdataset/*
-!YOLOdataset/.gitignore
+# 2.x annotation folders: the 3.0 migration (utils/migrate_v3.py) zips them to backup/ and deletes them
+vocdataset/
+YOLOdataset/
 
 __pycache__/
 *.pyc

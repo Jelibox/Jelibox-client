@@ -65,7 +65,7 @@ class ReachTests(AgentBase):
         self.assertEqual(other.get("/api/agent/workspaces").json()["datasets"], [])
         self.assertEqual(other.get(f"{self.agent_base}/images").status_code, 403)
         seen = self.agent.get("/api/agent/workspaces").json()["datasets"]
-        self.assertEqual([(d["instance"], d["classes"]) for d in seen], [(INSTANCE, ["cat", "dog"])])
+        self.assertEqual([(d["instance"], d["classes"]) for d in seen], [(INSTANCE + "@detection", ["cat", "dog"])])
 
     def test_a_read_only_token_looks_but_does_not_write(self):
         reader = self.other(self.make_token("Reader", write=False))
@@ -143,7 +143,7 @@ class RunTests(AgentBase):
         out = self.review(run, "revert").json()
         self.assertEqual((out["reverted"], out["skipped_changed"]), (2, 0))
         self.assertEqual(self.load("a.png")["bboxes"], [[1.0, 1.0, 30.0, 30.0, "dog"]])
-        self.assertFalse(os.path.exists(os.path.join(self.voc, "b.xml")))
+        self.assertFalse(os.path.exists(os.path.join(self.labels, "b.txt")))
         self.assertFalse(os.path.exists(os.path.join(self.labels, "b.txt")))
         self.assertEqual(self.client.get(f"{self.base}/agent/pending").json()["pending"], {})
         self.assertEqual(self.review(run, "revert").json()["reverted"], 0)        # nothing left to take back
@@ -239,7 +239,7 @@ class AutoAnnotateTests(AgentBase):
         self.assertEqual((state["result"]["annotated"], state["result"]["pictures"]), (2, 2))
         pending = self.client.get(f"{self.base}/agent/pending").json()["pending"]
         self.assertEqual(sorted(pending), ["a.png", "b.png"])
-        self.assertFalse(os.path.exists(os.path.join(self.voc, "c.xml")))             # beyond the limit
+        self.assertFalse(os.path.exists(os.path.join(self.labels, "c.txt")))             # beyond the limit
         self.review(run, "revert")
         self.assertEqual(self.client.get(self.base).json()["annotated"], [])
 

@@ -17,14 +17,14 @@ class CustomModelConfigTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_old_configs_get_an_empty_custom_model_block(self):
-        a = wc._normalize({"label_assistant": {"provider": "custom_model"}})["label_assistant"]
+        a = wc._normalize_assistant({"provider": "custom_model"})
         self.assertEqual(a["custom_model"], {"path": "", "class_map": {}})
 
     def test_path_and_mapping_are_validated(self):
         raw = {"label_assistant": {"custom_model": {"path": "  C:/m/best.pt ", "class_map": {"a": "b", "c": 1, 2: "d"}}}}
-        cm = wc._normalize(raw)["label_assistant"]["custom_model"]
+        cm = wc._normalize_assistant(raw["label_assistant"])["custom_model"]
         self.assertEqual(cm, {"path": "C:/m/best.pt", "class_map": {"a": "b"}})
-        junk = wc._normalize({"label_assistant": {"custom_model": "nope"}})["label_assistant"]["custom_model"]
+        junk = wc._normalize_assistant({"custom_model": "nope"})["custom_model"]
         self.assertEqual(junk, {"path": "", "class_map": {}})
 
     def test_removing_a_class_prunes_the_model_mapping_too(self):

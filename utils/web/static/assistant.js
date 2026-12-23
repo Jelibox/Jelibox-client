@@ -219,16 +219,18 @@ function yoloeForm(data) {
   return { node, collect: () => ({ section: 'yoloe', model: model.value, confidence: conf.get(), targets: targets.get() }) };
 }
 
+// Image Classification and Pose: a model of that kind, the workspace's own or a browsed one
 function classifyForm(data, ed) {
-  const classes = data.classes;
+  const classes = data.classes, pose = data.mode === 'pose', kind = pose ? 'pose' : 'classification';
   const conf = slider('Confidence threshold', data.confidence, 0.05, 0.95, 0.05);
   const map = mapTable(classes);
   const info = h('p', { class: 'muted' });
   let modelPath = data.custom_model.path || '';
   async function showModel() {
     if (!modelPath) {
-      info.textContent = data.own_model ? 'Uses the classification model you trained in this workspace (its classes are matched by name).'
-        : 'No classification model was trained in this workspace yet. Train one (Train), or browse to a -cls model.';
+      info.textContent = data.own_model ? `Uses the ${kind} model you trained in this workspace` + (pose ? '.' : ' (its classes are matched by name).')
+        : `No ${kind} model was trained in this workspace yet. Train one (Train), or browse to a ${pose ? '-pose' : '-cls'} model` +
+          (pose ? ' with as many keypoints as the skeleton (yolo11n-pose.pt finds the 17 COCO points of a person).' : '.');
       map.node.replaceChildren(); return;
     }
     info.textContent = modelPath;
@@ -244,9 +246,10 @@ function classifyForm(data, ed) {
   const clear = h('button', { class: 'btn small', onclick: () => { modelPath = ''; showModel(); } }, "Use the workspace's own model");
   showModel();
   const node = h('div', {},
-    h('p', { class: 'muted' }, 'Infer (G) shows the class the model gives this picture; Auto-annotate gives every picture its class. A picture is only labelled when the model is at least this sure.'),
+    h('p', { class: 'muted' }, pose ? 'Infer (G) adds the boxes and keypoints the model finds in this picture; Auto-annotate does it for every picture. Points the model is not sure of are left missing.'
+      : 'Infer (G) shows the class the model gives this picture; Auto-annotate gives every picture its class. A picture is only labelled when the model is at least this sure.'),
     info, h('div', { class: 'row', style: 'margin-top:4px' }, browse, clear), map.node, h('hr'), conf.node);
-  return { node, collect: () => ({ section: 'classify', model_path: modelPath, model_class_map: map.get(), confidence: conf.get() }) };
+  return { node, collect: () => ({ section: pose ? 'pose' : 'classify', model_path: modelPath, model_class_map: map.get(), confidence: conf.get() }) };
 }
 
 function locateForm(data) {
@@ -342,7 +345,7 @@ function sam2Form(data, ed) {
 export async function settingsDialog(ed) {
   let data;
   try { data = await api(`ws/${enc(ed.instance)}/assistant`); } catch (err) { toast(err.message); return; }
-  const builders = { classify: classifyForm, yolo_world: yoloWorldForm, yoloe: yoloeForm, locate_anything: locateForm, custom_head: headForm, sam2_dynamic: sam2Form };
+  const builders = { classify: classifyForm, pose: classifyForm, yolo_world: yoloWorldForm, yoloe: yoloeForm, locate_anything: locateForm, custom_head: headForm, sam2_dynamic: sam2Form };
   const form = builders[data.mode](data, ed);
   const error = h('div', { class: 'error', hidden: true });
   const body = h('div', { class: 'form' }, form.node, error);

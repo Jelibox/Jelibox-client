@@ -1,5 +1,5 @@
 """
-The annotation editor routes: /api/ws/<dataset>/... (pictures, annotations, split tags, classes).
+The annotation editor routes: /api/ws/<dataset>/... (pictures, annotations, split tags, classes, the Pose skeleton).
 
 Every call builds a `Workspace` (editing.py) for the dataset in the URL; a name that is not a dataset of this
 installation is a 404. `guard(request)` is the sign-in / header check of app.py.
@@ -9,6 +9,7 @@ from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Route
 
 from . import assistant
+from ..skeleton import to_form as skeleton_form
 from .editing import Conflict, EditError, Workspace, task_from
 
 
@@ -58,7 +59,7 @@ def routes(guard, base_dir):
             name, data.get("bboxes", []), data.get("polygons", []), data.get("masks"), data.get("version"),
             bool(data.get("force")),
             on_saved=(lambda path, boxes, polys: assistant.sam_store(assistant.store_key(ws)).remember(path, boxes, polys))
-            if reviewed and ws.task != "classification" else None, label=data.get("label")))
+            if reviewed and ws.task in ("detection", "segmentation") else None, label=data.get("label")))
 
     async def by_class(request):
         return await run(request, lambda ws: {"classes": ws.pictures_by_class()})
@@ -97,6 +98,18 @@ def routes(guard, base_dir):
             return {"message": message, "classes": ws.class_info(), "annotated": ws.annotated()}
         return await run(request, work)
 
+    async def skeleton(request):
+        if request.method == "GET":
+            return await run(request, lambda ws: {"skeleton": ws.skeleton(), "form": skeleton_form(ws.skeleton())})
+        data = await body_of(request)
+
+        def work(ws):
+            if ws.task != "pose":
+                raise EditError("Only the Pose task has a skeleton.")
+            new = ws.set_skeleton(data.get("keypoints"), data.get("edges"), data.get("mirror"))
+            return {"skeleton": new, "form": skeleton_form(new)}
+        return await run(request, work)
+
     base = "/api/ws/{instance}"
     return [
         Route(base, opened),
@@ -107,4 +120,5 @@ def routes(guard, base_dir):
         Route(base + "/by-class", by_class),
         Route(base + "/classes", classes, methods=["GET", "POST"]),
         Route(base + "/classes/{class_name}", class_item, methods=["DELETE"]),
+        Route(base + "/skeleton", skeleton, methods=["GET", "PUT"]),
     ]

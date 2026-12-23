@@ -48,6 +48,7 @@ Decisions below were made by the maintainer (2026-12-23). Steps are released one
    one CSV, so versions, delete, counts and Claude's runs work as for the other tasks; CSV is an export format) - Image Classification: editor mode (number keys label and move on, "unlabeled" filter), import
    (folder per class, CSV), export (YOLO-cls folders with the split), `yolo11n-cls` training, class balance in
    Analyze, own-model assistant, Claude tools.
-4. **v3.2.0** - Pose: skeleton editor per workspace (COCO 17-point template), keypoint editor (click in order, drag,
+4. **v3.2.0** (released 2026-12-23; Copy here from another task starts Pose empty, Pose to detection keeps the
+   boxes) - Pose: skeleton editor per workspace (COCO 17-point template), keypoint editor (click in order, drag,
    visible / occluded / missing), YOLO pose + COCO keypoints import/export (`kpt_shape`, `flip_idx`), augmentation
    that moves and flips keypoints, `yolo11n-pose` training, Ultralytics pose model as assistant.

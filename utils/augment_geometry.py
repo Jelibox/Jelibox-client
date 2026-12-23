@@ -168,15 +168,42 @@ def _unit(v):
     return max(0.0, min(1.0, v))
 
 
-def yolo_label_text(text, tf):
-    """Transform the contents of a YOLO label file (detection and/or segmentation lines)."""
+def mirrors(tf):
+    """True when the transform mirrors the picture (one flip, not two): left and right keypoints swap."""
+    return float(np.linalg.det(tf.matrix[:2, :2])) < 0
+
+
+def _moved_keypoints(points, tf, flip_idx):
+    """[(x, y, v)] in source pixels -> destination pixels; a missing point (v 0) stays (0, 0, 0). A mirroring transform
+    swaps the points with flip_idx (the left eye of a flipped person is its right eye)."""
+    shown = [i for i, p in enumerate(points) if p[2]]
+    moved = dict(zip(shown, tf.points([points[i][:2] for i in shown])))
+    out = [(moved[i][0], moved[i][1], points[i][2]) if i in moved else (0.0, 0.0, 0) for i in range(len(points))]
+    if flip_idx and mirrors(tf) and len(flip_idx) == len(out):
+        out = [out[flip_idx[i]] for i in range(len(out))]
+    return out
+
+
+def yolo_label_text(text, tf, flip_idx=None):
+    """Transform the contents of a YOLO label file (detection and/or segmentation lines). With `flip_idx` (a list, the
+    Pose task) every line is a box followed by keypoints."""
     out = []
     for line in text.splitlines():
         parts = line.split()
         if len(parts) < 5:
             continue
         cls, vals = parts[0], [float(v) for v in parts[1:]]
-        if len(vals) == 4:                                    # class cx cy w h
+        if flip_idx is not None:                              # class cx cy w h  x y v ...
+            cx, cy, w, h = vals[:4]
+            nx1, ny1, nx2, ny2 = tf.box((cx - w / 2) * tf.src_w, (cy - h / 2) * tf.src_h,
+                                        (cx + w / 2) * tf.src_w, (cy + h / 2) * tf.src_h)
+            rest = vals[4:]
+            points = [(rest[i] * tf.src_w, rest[i + 1] * tf.src_h, int(rest[i + 2])) for i in range(0, len(rest) - 2, 3)]
+            text_points = "".join(f" {_unit(x / tf.dst_w):.6f} {_unit(y / tf.dst_h):.6f} {v}" if v else " 0.000000 0.000000 0"
+                                  for x, y, v in _moved_keypoints(points, tf, flip_idx))
+            out.append(f"{cls} {_unit((nx1 + nx2) / 2 / tf.dst_w):.6f} {_unit((ny1 + ny2) / 2 / tf.dst_h):.6f} "
+                       f"{_unit((nx2 - nx1) / tf.dst_w):.6f} {_unit((ny2 - ny1) / tf.dst_h):.6f}" + text_points)
+        elif len(vals) == 4:                                  # class cx cy w h
             cx, cy, w, h = vals
             x1, y1 = (cx - w / 2) * tf.src_w, (cy - h / 2) * tf.src_h
             x2, y2 = (cx + w / 2) * tf.src_w, (cy + h / 2) * tf.src_h
@@ -261,9 +288,14 @@ def _shoelace(points):
                          for i in range(n)))
 
 
-def coco_annotation(ann, tf):
-    """Transform one COCO annotation dict (bbox, area, segmentation) into the new image."""
+def coco_annotation(ann, tf, flip_idx=None):
+    """Transform one COCO annotation dict (bbox, area, segmentation, keypoints) into the new image."""
     new = copy.deepcopy(ann)
+    flat = ann.get("keypoints")
+    if flat:
+        points = [(flat[i], flat[i + 1], int(flat[i + 2])) for i in range(0, len(flat) - 2, 3)]
+        new["keypoints"] = [round(c, 2) if isinstance(c, float) else c
+                            for x, y, v in _moved_keypoints(points, tf, flip_idx) for c in (x, y, v)]
     rings = ann.get("segmentation") or []
     if rings:
         moved_rings = []

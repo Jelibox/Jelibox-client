@@ -31,10 +31,11 @@ from .editing import EditError
 IMAGE_EXTS = ('.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.webp')
 DATASET_FORMATS = [("yolo", "YOLO"), ("voc", "Pascal VOC (XML)"), ("coco", "COCO")]
 CLASSIFY_FORMATS = [("folders", "Folder per class (YOLO-cls / ImageNet)"), ("csv", "CSV (filename, class)")]
+POSE_FORMATS = [("yolo", "YOLO pose"), ("coco", "COCO keypoints")]       # Pascal VOC has no keypoints
 
 
 def formats_for(ws):
-    return CLASSIFY_FORMATS if ws.task == "classification" else DATASET_FORMATS
+    return {"classification": CLASSIFY_FORMATS, "pose": POSE_FORMATS}.get(ws.task, DATASET_FORMATS)
 MODEL_FORMATS = [("PyTorch (.pt, the trained file as it is)", "pt"), ("TorchScript", "torchscript"), ("ONNX", "onnx"), ("OpenVINO", "openvino"), ("TensorRT", "engine"),
                  ("CoreML", "coreml"), ("TF SavedModel", "saved_model"), ("TFLite", "tflite"), ("TFJS", "tfjs"),
                  ("Paddle", "paddle"), ("MNN", "mnn"), ("NCNN", "ncnn"), ("IMX500", "imx"), ("RKNN", "rknn"),
@@ -255,6 +256,11 @@ def run_dataset_export(ws, job, req, parsed, downloads, user):
                           fmt == "csv", preprocess=use_pre, rng=rng, tags=tags)
         if config is not None and config.enabled:
             note = "Augmented copies are not made for Image Classification (Ultralytics augments a classifier while it trains)."
+    elif ws.task == "pose":                                     # keypoints come straight from the YOLO pose labels
+        exporter = de.export_yolo if fmt == "yolo" else de.export_coco
+        exporter(records, ws.labels if fmt == "yolo" else None, ws.name, ws.classes.get_classes(), target, train, valid,
+                 progress, augment=augmenter, preprocess=use_pre, rng=rng, tags=tags, skeleton=ws.skeleton(),
+                 **({} if fmt == "yolo" else {"labels_dir": ws.labels}))
     elif fmt == "yolo":                                         # read-only on the annotations: saving goes on meanwhile
         de.export_yolo(records, ws.labels, ws.name, ws.classes.get_classes(), target, train, valid, progress,
                        augment=augmenter, preprocess=use_pre, rng=rng, tags=tags)

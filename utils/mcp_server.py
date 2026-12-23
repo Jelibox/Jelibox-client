@@ -70,7 +70,7 @@ TOOLS = [
          "all": {"type": "boolean", "description": "also list pictures that did not change"}}}},
     {"name": "start_run", "description": "Start a run: the container for everything you write, which the person reviews and can revert. Say in the note what you were asked to do.",
      "inputSchema": {"type": "object", "required": ["dataset", "note"], "properties": {"dataset": {"type": "string"}, "note": {"type": "string"}}}},
-    {"name": "save_annotations", "description": "Replace the annotations of one picture inside a run (the old ones are kept so the person can revert). bboxes: [[x1,y1,x2,y2,class]], polygons: [[[[x,y],...],class]]. In an Image Classification dataset (task classification) send label: the class of the whole picture, and bboxes: [].",
+    {"name": "save_annotations", "description": "Replace the annotations of one picture inside a run (the old ones are kept so the person can revert). bboxes: [[x1,y1,x2,y2,class]], polygons: [[[[x,y],...],class]]. In an Image Classification dataset (task classification) send label: the class of the whole picture, and bboxes: []. In a Pose dataset (task pose) a box has a 6th item, its keypoints [[x,y,v],...] in the order of the skeleton get_workspace_config shows (v 0 missing as [0,0,0], 1 hidden, 2 visible).",
      "inputSchema": {"type": "object", "required": ["dataset", "run", "name", "bboxes"], "properties": {
          "dataset": {"type": "string"}, "run": {"type": "string"}, "name": {"type": "string"},
          "bboxes": {"type": "array", "items": {"type": "array"}}, "polygons": {"type": "array", "items": {"type": "array"}},

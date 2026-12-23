@@ -6,6 +6,9 @@ use the very same code and nothing here reads the desktop's workspace globals. N
 `records` = [{'source': path, 'filename': name, 'base': name without extension}] of every dataset folder of the workspace.
 `augment` (augmentation.Augmenter) and `preprocess` (export_preprocess.Preprocess) are optional. `rng` shuffles the
 pictures before the split (pass random.Random(seed) for a repeatable split).
+`skeleton` (utils/skeleton.py, the Pose task): YOLO gets kpt_shape / flip_idx in data.yml and every label line the
+skeleton's points; COCO gets keypoints (read from the YOLO labels in `labels_dir`) and the category's keypoint names
+and skeleton. A mirrored augmented copy swaps left and right points.
 `tags` (split_tags.Tags of the workspace, optional): the pictures go to the part they are tagged with; the untagged get
 a tag first (at the given shares, mixed by `rng`) and keep it, so the next export puts them in the same part. Without
 `tags` the split is made from the shares alone, as before. Either way the export folder gets `jelibox_splits.json`
@@ -118,6 +121,20 @@ def export_classes(records, labels_dir, workspace, classes, target, train_pct, v
     return target
 
 
+def pose_coco_annotations(labels_dir, record, image_width, image_height, classes, categories, kpts):
+    """COCO annotation dicts (bbox, area, keypoints, num_keypoints) of a picture's Pose label."""
+    from .annotation_io import read_label
+    found = read_label(labels_dir, record['filename'], list(classes), image_width, image_height, "pose")
+    annotations = []
+    for box in (found or ([], []))[0]:
+        x1, y1, x2, y2, cls, points = box
+        points = (points + [[0, 0, 0]] * kpts)[:kpts]
+        annotations.append({'category_id': categories[cls], 'bbox': [x1, y1, x2 - x1, y2 - y1],
+                            'area': (x2 - x1) * (y2 - y1), 'iscrowd': 0, 'segmentation': [],
+                            'keypoints': [c for p in points for c in p], 'num_keypoints': sum(1 for p in points if p[2])})
+    return annotations
+
+
 def read_coco_annotations(xml_path, image_width, image_height, categories):
     """Convert Jelibox VOC objects into COCO annotation dictionaries."""
     annotations = []
@@ -198,7 +215,7 @@ def read_coco_annotations(xml_path, image_width, image_height, categories):
 
 
 def export_coco(records, voc_dir, workspace, classes, target, train_pct, valid_pct, progress_cb=None, augment=None,
-                preprocess=None, rng=random, tags=None):
+                preprocess=None, rng=random, tags=None, skeleton=None, labels_dir=None):
     """Export indexed workspace images and VOC annotations as COCO JSON."""
     if not records:
         raise ValueError(f'No images found for workspace {workspace} in datasetsInput')
@@ -237,6 +254,10 @@ def export_coco(records, voc_dir, workspace, classes, target, train_pct, valid_p
                 for name, category_id in categories.items()
             ]
         }
+        if skeleton:                                          # COCO keypoints: point names and 1-based skeleton lines
+            for category in coco['categories']:
+                category.update(keypoints=list(skeleton['keypoints']), skeleton=[[a + 1, b + 1] for a, b in skeleton['edges']])
+        flip_idx = skeleton['flip_idx'] if skeleton else None
         annotation_id = 1
         image_id = 0
 
@@ -264,8 +285,11 @@ def export_coco(records, voc_dir, workspace, classes, target, train_pct, valid_p
                 print(f"[COCO] Skipping {record['source']}: {exc}")
                 continue
 
-            xml_path = os.path.join(xml_root, record['base'] + '.xml')
-            annotations = read_coco_annotations(xml_path, src_w, src_h, categories)
+            if skeleton:
+                annotations = pose_coco_annotations(labels_dir, record, src_w, src_h, classes, categories,
+                                                    len(skeleton['keypoints']))
+            else:
+                annotations = read_coco_annotations(os.path.join(xml_root, record['base'] + '.xml'), src_w, src_h, categories)
             if keep:
                 exported['valid' if split_name == 'val' else split_name].append(output_name)
                 coco['images'].append({
@@ -275,7 +299,7 @@ def export_coco(records, voc_dir, workspace, classes, target, train_pct, valid_p
                     'height': image_height
                 })
                 for annotation in annotations:
-                    shown = annotation if pre_tf is None else coco_annotation(annotation, pre_tf)
+                    shown = annotation if pre_tf is None else coco_annotation(annotation, pre_tf, flip_idx)
                     shown['id'] = annotation_id
                     shown['image_id'] = image_id
                     coco['annotations'].append(shown)
@@ -302,7 +326,7 @@ def export_coco(records, voc_dir, workspace, classes, target, train_pct, valid_p
                         'height': aug_img.shape[0]
                     })
                     for annotation in annotations:
-                        clone = copy.deepcopy(annotation) if tf is None else coco_annotation(annotation, tf)
+                        clone = copy.deepcopy(annotation) if tf is None else coco_annotation(annotation, tf, flip_idx)
                         clone['id'] = annotation_id
                         clone['image_id'] = image_id
                         coco['annotations'].append(clone)
@@ -323,7 +347,7 @@ def export_coco(records, voc_dir, workspace, classes, target, train_pct, valid_p
 
 
 def export_yolo(records, labels_dir, workspace, classes, target, train_pct, valid_pct, progress_cb=None, augment=None,
-                preprocess=None, rng=random, tags=None):
+                preprocess=None, rng=random, tags=None, skeleton=None):
     """Export the workspace's YOLO labels as a train/val/test split, pulling
     source images straight from datasetsInput (never from a copied folder)."""
     images_by_base = {r['base']: r['source'] for r in records}
@@ -353,6 +377,19 @@ def export_yolo(records, labels_dir, workspace, classes, target, train_pct, vali
             'test': pairs[n_train + n_valid:]
         }
 
+    from .annotation_io import pad_pose_text
+    kpts = len(skeleton['keypoints']) if skeleton else 0
+    flip_idx = skeleton['flip_idx'] if skeleton else None
+
+    def moved_label(src, dst, tf):
+        """The label of a picture written for the export: padded to the skeleton (Pose), moved by `tf`."""
+        with open(src, encoding='utf-8') as f:
+            text = f.read()
+        if kpts:
+            text = pad_pose_text(text, kpts)
+        with open(dst, 'w', encoding='utf-8') as f:
+            f.write(text if tf is None else yolo_label_text(text, tf, flip_idx))
+
     processed = 0
     for split_name, split_pairs in splits.items():
         out_images = os.path.join(target, split_name, 'images')
@@ -371,14 +408,7 @@ def export_yolo(records, labels_dir, workspace, classes, target, train_pct, vali
                 except Exception:
                     pass
                 try:
-                    label_path = os.path.join(labels_dir, lbl_name)
-                    if pre_tf is None:
-                        shutil.copy2(label_path, os.path.join(out_labels, lbl_name))
-                    else:
-                        with open(label_path, encoding='utf-8') as f:
-                            moved = yolo_label_text(f.read(), pre_tf)
-                        with open(os.path.join(out_labels, lbl_name), 'w', encoding='utf-8') as f:
-                            f.write(moved)
+                    moved_label(os.path.join(labels_dir, lbl_name), os.path.join(out_labels, lbl_name), pre_tf)
                 except Exception:
                     pass
 
@@ -388,15 +418,7 @@ def export_yolo(records, labels_dir, workspace, classes, target, train_pct, vali
                 for suffix, aug_img, tf in augment.copies(img_src, split_name):
                     try:
                         write_image(os.path.join(out_images, f"{stem}{suffix}{ext}"), aug_img)
-                        label_src = os.path.join(labels_dir, lbl_name)
-                        label_dst = os.path.join(out_labels, f"{stem}{suffix}.txt")
-                        if tf is None:
-                            shutil.copy2(label_src, label_dst)
-                        else:
-                            with open(label_src, encoding='utf-8') as f:
-                                moved = yolo_label_text(f.read(), tf)
-                            with open(label_dst, 'w', encoding='utf-8') as f:
-                                f.write(moved)
+                        moved_label(os.path.join(labels_dir, lbl_name), os.path.join(out_labels, f"{stem}{suffix}.txt"), tf)
                     except Exception as exc:
                         print(f"[YOLO] Could not write augmented copy of {stem}: {exc}")
 
@@ -414,6 +436,9 @@ def export_yolo(records, labels_dir, workspace, classes, target, train_pct, vali
             fy.write('names:\n')
             for i, name in enumerate(classes):
                 fy.write(f"  {i}: {name}\n")
+            if skeleton:
+                fy.write(f"kpt_shape: [{kpts}, 3]\nflip_idx: {json.dumps(list(flip_idx))}\nkpt_names:\n")
+                fy.write("".join(f"  {i}: {name}\n" for i, name in enumerate(skeleton['keypoints'])))
     except Exception:
         pass
 

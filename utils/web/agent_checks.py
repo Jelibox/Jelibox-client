@@ -26,7 +26,7 @@ def find(boxes_by_picture, kinds=None, tiny=8, sliver=12.0, outlier=8.0, limit=1
     kinds = set(kinds or KINDS)
     areas = {}
     for boxes in boxes_by_picture.values():
-        for x1, y1, x2, y2, cls in boxes:
+        for x1, y1, x2, y2, cls in (b[:5] for b in boxes):          # a Pose box has its keypoints after the class
             areas.setdefault(cls, []).append(max(1.0, (x2 - x1) * (y2 - y1)))
     typical = {cls: statistics.median(v) for cls, v in areas.items() if len(v) >= 10}
     out = []

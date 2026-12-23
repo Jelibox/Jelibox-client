@@ -80,8 +80,8 @@ def read_label(path, image_path, classes, task=""):
         head = text.split()
         ok = head and head[0].isdigit() and int(head[0]) < len(classes)
         return iw, ih, [(classes[int(head[0])], "image", 0, 0, iw, ih)] if ok else []
-    boxes, polygons = parse_yolo(text, classes, iw, ih)
-    objects = [(cls, "bbox", x1, y1, x2, y2) for x1, y1, x2, y2, cls in boxes]
+    boxes, polygons = parse_yolo(text, classes, iw, ih, task)
+    objects = [(b[4], "bbox", b[0], b[1], b[2], b[3]) for b in boxes]
     for pts, cls in polygons:
         xs, ys = [p[0] for p in pts], [p[1] for p in pts]
         objects.append((cls, "polygon", min(xs), min(ys), max(xs), max(ys)))
@@ -322,7 +322,7 @@ def remove_small(data, size=None, mode=LETTERBOX, limit=SMALL_LIMIT, progress_cb
             continue
         try:
             with open(path, encoding="utf-8") as f:
-                boxes, polygons = parse_yolo(f.read(), data.names, iw, ih)
+                boxes, polygons = parse_yolo(f.read(), data.names, iw, ih, data.task)
         except (OSError, UnicodeDecodeError):
             continue
         small = lambda w, h: min(w * scale[0], h * scale[1]) < limit

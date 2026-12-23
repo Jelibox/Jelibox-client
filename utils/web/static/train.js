@@ -10,6 +10,9 @@ const YOLO_COLUMNS = [['epoch', 'Epoch'], ['box_loss', 'Box'], ['cls_loss', 'Cls
   ['recall', 'Recall'], ['map50', 'mAP50'], ['map5095', 'mAP50-95'], ['seconds', 'Time']];
 // Image Classification: the job sends top-1 / top-5 accuracy in map50 / map5095 and the loss in cls_loss
 const CLS_COLUMNS = [['epoch', 'Epoch'], ['cls_loss', 'Loss'], ['map50', 'Top-1'], ['map5095', 'Top-5'], ['seconds', 'Time']];
+// Pose: box mAP plus the mAP of the keypoints (OKS) and the keypoint loss
+const POSE_COLUMNS = [['epoch', 'Epoch'], ['box_loss', 'Box'], ['pose_loss', 'Pose'], ['map50', 'Box mAP50'],
+  ['pose_map50', 'Pose mAP50'], ['pose_map5095', 'Pose mAP50-95'], ['seconds', 'Time']];
 const HEAD_COLUMNS = [['epoch', 'Epoch'], ['loss', 'Loss'], ['acc', 'Accuracy'], ['f1', 'Macro-F1'], ['seconds', 'Time']];
 
 function fmtTime(seconds) {
@@ -341,7 +344,7 @@ export async function openTrain(ed) {
       h('div', { class: 'row' }, closeBtn, stop, finish, ...(run.kind === 'yolo' ? [pause] : [])));
 
     function render() {
-      const cols = run.kind !== 'yolo' ? HEAD_COLUMNS : run.task === 'classify' ? CLS_COLUMNS : YOLO_COLUMNS;
+      const cols = run.kind !== 'yolo' ? HEAD_COLUMNS : run.task === 'classify' ? CLS_COLUMNS : run.task === 'pose' ? POSE_COLUMNS : YOLO_COLUMNS;
       if (columns !== cols) { columns = cols; head.replaceChildren(h('tr', {}, cols.map(([, t]) => h('th', {}, t)))); tbody.replaceChildren(); shown = 0; }
       title.textContent = run.title;
       title.style.color = run.final ? (run.final.kind === 'ok' ? 'var(--green)' : run.final.kind === 'warn' ? 'var(--amber)' : 'var(--danger-fg)') : '';
@@ -357,6 +360,8 @@ export async function openTrain(ed) {
         if (last) {
           stats.textContent = run.kind === 'yolo' && run.task === 'classify'
             ? `Epoch ${last.epoch} / ${last.epochs}      loss ${last.cls_loss.toFixed(3)}\nTop-1 accuracy ${(last.map50 * 100).toFixed(1)}%   Top-5 ${(last.map5095 * 100).toFixed(1)}%      best epoch so far ${run.best_epoch}\n${fmtTime(run.seconds)} elapsed${left}`
+            : run.kind === 'yolo' && run.task === 'pose'
+            ? `Epoch ${last.epoch} / ${last.epochs}      box ${last.box_loss.toFixed(3)}  pose ${(last.pose_loss || 0).toFixed(3)}\nBox mAP50 ${last.map50.toFixed(3)}   Pose mAP50 ${(last.pose_map50 || 0).toFixed(3)}   Pose mAP50-95 ${(last.pose_map5095 || 0).toFixed(3)}   best epoch so far ${run.best_epoch}\n${fmtTime(run.seconds)} elapsed${left}`
             : run.kind === 'yolo'
             ? `Epoch ${last.epoch} / ${last.epochs}      box ${last.box_loss.toFixed(3)}  cls ${last.cls_loss.toFixed(3)}  dfl ${last.dfl_loss.toFixed(3)}\nPrecision ${last.precision.toFixed(3)}   Recall ${last.recall.toFixed(3)}   mAP50 ${last.map50.toFixed(3)}   mAP50-95 ${last.map5095.toFixed(3)}   best epoch so far ${run.best_epoch}\n${fmtTime(run.seconds)} elapsed${left}`
             : `Epoch ${last.epoch} / ${last.epochs}      training loss ${last.loss.toFixed(3)}\nValidation: accuracy ${(last.acc * 100).toFixed(1)}%      macro-F1 ${last.f1.toFixed(3)}      best epoch so far ${run.best_epoch}\n${fmtTime(run.seconds)} elapsed${left}`;

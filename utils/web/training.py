@@ -84,7 +84,7 @@ class Run:
 
 def _model_task(ws):
     """Ultralytics' kind of model for the task of a workspace."""
-    return {"segmentation": "seg", "classification": "classify"}.get(ws.task, "detect")
+    return {"segmentation": "seg", "classification": "classify", "pose": "pose"}.get(ws.task, "detect")
 
 
 class TrainingManager:
@@ -246,7 +246,7 @@ class TrainingManager:
                              init_weights=run_state.resume_path(run_dir), imgsz=int(state["imgsz"]), epochs=int(state["epochs"]),
                              batch=batch, lr=0.001, freeze=0, weight_decay=0.0005, val_fraction=0.2, test_fraction=0.0,
                              shuffle=False, split_seed=None, background=bool(state.get("background")), out_dir=run_dir,
-                             augment=state.get("augment"))
+                             augment=state.get("augment"), skeleton=ws.skeleton() if ws.task == "pose" else None)
         job.update(resume_from=run_state.resume_path(run_dir), fixed_split=state.get("split") or {},
                    pause_file=run_state.pause_file_for(run_dir), workspace=ws.name)
         hours = self._hours(req)
@@ -316,7 +316,8 @@ class TrainingManager:
                              shuffle=False, split_seed=None,
                              background=bool(counts.get("background")) and bool(req.get("background")),
                              out_dir=run_dir, augment=aug.config_to_dict(config) if config is not None else None,
-                             splits_file=split_tags.path_for(ws.base_dir, ws.name))
+                             splits_file=split_tags.path_for(ws.base_dir, ws.name),
+                             skeleton=ws.skeleton() if ws.task == "pose" else None)
         return job, run_dir, (model_path if resume else base)
 
     def _head_job(self, ws, req, folders, model_folder, epochs, batch, lr, confirmed):
@@ -540,7 +541,7 @@ class TrainingManager:
                  (lambda x: f"mAP50 {x.get('map50') or 0:.3f}, mAP50-95 {x.get('map5095') or 0:.3f}"))
         use = (f"Saved as {shown} and selected as My trained model. YOLO-World mode uses it: choose that mode on the "
                f"workspace page, then press G.")
-        if run.task == "classify":
+        if run.task in ("classify", "pose"):
             use = f"Saved as {shown}. The Label Assistant uses it: press G in the editor, or Auto-annotate all."
         if r and r.get("test_map50") is not None:
             use = (f"Test ({r.get('test_images')} pictures never used in training): "

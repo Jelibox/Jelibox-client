@@ -8,7 +8,8 @@ can be served at once. A Workspace is one TASK of a workspace (utils/tasks.py):
     annotations/splits/<workspace>.json       train / valid / test of every picture, shared by the tasks
 
 Annotations travel as plain lists in ORIGINAL picture pixels: bboxes [x1, y1, x2, y2, class], polygons
-[[[x, y], ...], class]. Saving checks them (finite numbers, known classes, inside the picture) before anything is written.
+[[[x, y], ...], class]. In the Pose task a box has its keypoints as a 6th item, [[x, y, v], ...] in skeleton order
+(v 0 missing, 1 hidden, 2 visible; utils/skeleton.py). Saving checks them (finite numbers, known classes, inside the picture) before anything is written.
 
 Two people on the same picture: every annotation read returns a `version` (the label's date and size); a save that
 carries an older one is refused with Conflict unless it is forced, so nobody silently overwrites someone else's work.
@@ -18,7 +19,7 @@ import os
 import threading
 
 from .. import annotation_io as aio
-from .. import split_tags, tasks, workspace_config, workspace_manager as wm
+from .. import skeleton, split_tags, tasks, workspace_config, workspace_manager as wm
 from ..class_manager import ClassManager
 
 IMAGE_TYPES = (".jpg", ".jpeg", ".png")
@@ -186,8 +187,42 @@ class Workspace:
 
     def open_info(self, progress_cb=None):
         images = self.images()
-        return {"instance": self.instance, "workspace": self.name, "task": self.task, "images": images,
+        info = {"instance": self.instance, "workspace": self.name, "task": self.task, "images": images,
                 "annotated": self.annotated(), "classes": self.class_info(), "tag_counts": self.tags.counts(images)}
+        if self.task == tasks.POSE:
+            info["skeleton"] = self.skeleton()
+        return info
+
+    # ---------------------------------------------------------------- pose skeleton
+    def skeleton(self):
+        return workspace_config.get_skeleton(self.name)
+
+    def kpts(self):
+        """Keypoints per object (0 outside the Pose task)."""
+        return len(self.skeleton()["keypoints"]) if self.task == tasks.POSE else 0
+
+    def set_skeleton(self, names, edges, mirror):
+        """Change the skeleton from the Skeleton window's texts. Points can be renamed and added at the end at any
+        time (saved objects get the new ones as missing); fewer points only while nothing is saved with keypoints."""
+        try:
+            new = skeleton.from_form(names, edges, mirror)
+        except ValueError as exc:
+            raise EditError(str(exc))
+        with self.lock:
+            old = len(self.skeleton()["keypoints"])
+            if len(new["keypoints"]) < old and self.has_objects():
+                raise EditError(f"Saved objects have {old} keypoints, so the skeleton cannot get fewer. Rename points or "
+                                f"add new ones at the end.")
+            workspace_config.set_skeleton(self.name, new)
+        return new
+
+    def has_objects(self):
+        """True when any saved label of this task holds an object."""
+        try:
+            with os.scandir(self.labels) as entries:
+                return any(e.name.endswith(".txt") and e.stat().st_size > 0 for e in entries)
+        except OSError:
+            return False
 
     def set_tag(self, name, tag):
         """Tag a picture train / valid / test (None removes the tag). Returns the tag and the counts of this dataset."""
@@ -209,9 +244,13 @@ class Workspace:
             if self.task == tasks.CLASSIFICATION:
                 boxes, polygons, label = [], [], aio.read_class(self.labels, name, self.classes.get_classes())
             else:
-                boxes, polygons = aio.read_label(self.labels, name, self.classes.get_classes(), width, height) or ([], [])
+                boxes, polygons = aio.read_label(self.labels, name, self.classes.get_classes(), width, height,
+                                                 self.task) or ([], [])
         except (OSError, UnicodeDecodeError):
             raise EditError("The annotation file of this picture is damaged.")
+        if self.task == tasks.POSE:                                 # every box has exactly the skeleton's points
+            k = self.kpts()
+            boxes = [b[:5] + [(b[5] + [[0, 0, 0]] * k)[:k]] for b in boxes]
         return {"name": name, "width": width, "height": height, "version": self.version(name),
                 "tag": self.tags.tag_of(name), "label": label or None,
                 "bboxes": [list(b) for b in boxes],
@@ -229,17 +268,19 @@ class Workspace:
                 raise EditError(f"Unknown class: {str(value)[:40]!r}. Reload the page: the classes changed.")
             return value
 
+        k = self.kpts()
         out_boxes = []
         for box in bboxes:
-            if not isinstance(box, (list, tuple)) or len(box) != 5:
-                raise EditError("A box needs x1, y1, x2, y2 and a class.")
+            if not isinstance(box, (list, tuple)) or len(box) not in ((5, 6) if k else (5,)):
+                raise EditError("A box needs x1, y1, x2, y2 and a class" + (" (and its keypoints)." if k else "."))
             x1, y1 = _point(box[0:2], width, height, "A box corner")
             x2, y2 = _point(box[2:4], width, height, "A box corner")
             x1, x2 = sorted((x1, x2))
             y1, y2 = sorted((y1, y2))
             cls = cls_of(box[4])
             if x2 - x1 >= 1 and y2 - y1 >= 1:                  # nothing left of a box squeezed to a line
-                out_boxes.append([x1, y1, x2, y2, cls])
+                out_boxes.append([x1, y1, x2, y2, cls] + ([self.clean_keypoints(box[5] if len(box) > 5 else [], k,
+                                                                                  width, height)] if k else []))
         out_polygons = []
         for polygon in polygons:
             if not isinstance(polygon, (list, tuple)) or len(polygon) != 2 or not isinstance(polygon[0], (list, tuple)):
@@ -248,6 +289,18 @@ class Workspace:
                 raise EditError(f"A polygon needs 3 to {MAX_POINTS} points.")
             out_polygons.append([[_point(p, width, height, "A polygon point") for p in polygon[0]], cls_of(polygon[1])])
         return out_boxes, out_polygons
+
+    @staticmethod
+    def clean_keypoints(points, k, width, height):
+        """Exactly `k` points [x, y, v] inside the picture; a missing point (v 0) is [0, 0, 0]."""
+        if not isinstance(points, (list, tuple)) or len(points) > k:
+            raise EditError(f"A box has more keypoints than the skeleton ({k}). Reload the page: the skeleton changed.")
+        out = []
+        for p in list(points) + [[0, 0, 0]] * (k - len(points)):
+            if not isinstance(p, (list, tuple)) or len(p) != 3 or p[2] not in (0, 1, 2):
+                raise EditError("A keypoint needs x, y and 0 (missing), 1 (hidden) or 2 (visible).")
+            out.append(_point(p[:2], width, height, "A keypoint") + [int(p[2])] if p[2] else [0, 0, 0])
+        return out
 
     def clean_masks(self, masks, width, height):
         if not masks:
@@ -300,7 +353,8 @@ class Workspace:
             if self.task == tasks.CLASSIFICATION:
                 aio.write_class(self.labels, name, label, self.classes.get_classes())
             else:
-                aio.write_label(self.labels, name, self.task, width, height, boxes, polygons, self.classes.get_classes())
+                aio.write_label(self.labels, name, self.task, width, height, boxes, polygons, self.classes.get_classes(),
+                                self.kpts())
             if on_saved:
                 on_saved(path, boxes, polygons)
             return {"version": self.version(name), "masks": len(regions), "annotated": len(self.annotated()),

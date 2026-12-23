@@ -39,6 +39,7 @@ import sys
 import time
 
 from . import head_data, run_state, split_tags
+from .annotation_io import pad_pose_text
 
 PREFIX = "@@ "
 RUN_NAME = "train_run"                  # <out_dir>/train_run/weights/best.pt, as in the plain Train button
@@ -188,6 +189,7 @@ def prepare(job, progress=None):
     if job.get("task") == "classify":
         return _prepare_classify(job, classes, scratch, train_pairs, val_pairs, test_pairs, say, fingerprint_of, missing)
     augmenter = _augmenter(job)
+    kpt_shape = job.get("kpt_shape")                           # Pose: [keypoints, 3]
     written = {"train": 0, "val": 0, "test": 0}
     total, done = len(pairs), 0
     how = "copying and making augmented copies" if augmenter is not None else "copying"
@@ -204,10 +206,17 @@ def prepare(job, progress=None):
             stem = os.path.splitext(name)[0]
             if augmenter is None or augmenter.keeps_original(split):
                 shutil.copy2(image, os.path.join(images, name))
-                shutil.copy2(label, os.path.join(labels, stem + ".txt"))
+                if kpt_shape:                                  # every line with exactly the skeleton's points
+                    with open(label, encoding="utf-8") as f:
+                        text = pad_pose_text(f.read(), kpt_shape[0])
+                    with open(os.path.join(labels, stem + ".txt"), "w", encoding="utf-8") as f:
+                        f.write(text)
+                else:
+                    shutil.copy2(label, os.path.join(labels, stem + ".txt"))
                 written[split] += 1
             if augmenter is not None:
-                written[split] += _write_copies(augmenter, image, label, images, labels, split)
+                written[split] += _write_copies(augmenter, image, label, images, labels, split, job.get("flip_idx"),
+                                                kpt_shape[0] if kpt_shape else 0)
             done += 1
             if done == total or done % 5 == 0:
                 part = {"train": "training", "val": "validation", "test": "test"}[split]
@@ -221,6 +230,8 @@ def prepare(job, progress=None):
             f.write(f"test: {json.dumps(os.path.abspath(os.path.join(scratch, 'test', 'images')))}" + chr(10))
         f.write(f"nc: {len(classes)}\n")
         f.write("names:\n" + "".join(f"  {i}: {json.dumps(name)}\n" for i, name in enumerate(classes)))
+        if kpt_shape:
+            f.write(f"kpt_shape: {json.dumps(list(kpt_shape))}\nflip_idx: {json.dumps(list(job.get('flip_idx') or range(kpt_shape[0])))}\n")
     return {"yaml": yaml_path, "scratch": scratch, "n_train": written["train"], "n_val": written["val"],
             "n_test": written["test"], "n_background": n_background,
             "counts": head_data.class_counts(train_pairs, len(classes)), "missing_split": missing, "dataset": fingerprint_of,
@@ -262,19 +273,23 @@ def _augmenter(job):
     return Augmenter(config) if config.enabled else None
 
 
-def _write_copies(augmenter, image, label, images_dir, labels_dir, split="train"):
-    """Write the augmented copies of one training picture (labels moved with flips / turns); returns how many."""
+def _write_copies(augmenter, image, label, images_dir, labels_dir, split="train", flip_idx=None, kpts=0):
+    """Write the augmented copies of one training picture (labels moved with flips / turns); returns how many. Pose:
+    `kpts` points per line, `flip_idx` swaps left and right in a mirrored copy."""
     from .augment_geometry import yolo_label_text
     from .augmentation import write_image
     stem, ext = os.path.splitext(os.path.basename(image))
     with open(label, encoding="utf-8") as f:
         text = f.read()
+    if kpts:
+        text = pad_pose_text(text, kpts)
+        flip_idx = list(flip_idx or range(kpts))
     made = 0
     for suffix, picture, tf in augmenter.copies(image, split):
         try:
             write_image(os.path.join(images_dir, stem + suffix + ext), picture)
             with open(os.path.join(labels_dir, stem + suffix + ".txt"), "w", encoding="utf-8") as f:
-                f.write(text if tf is None else yolo_label_text(text, tf))
+                f.write(text if tf is None else yolo_label_text(text, tf, flip_idx if kpts else None))
             made += 1
         except (OSError, ValueError) as exc:
             print(f"Could not write the augmented copy of {stem}: {exc}", flush=True)
@@ -294,8 +309,11 @@ def _evaluate_test(job, yaml_path, best_path, n_test, device, emit):
         if job.get("task") == "classify":                       # top-1 / top-5 accuracy, in the map50 / map5095 fields
             return {"test_images": n_test, "test_map50": float(result.top1), "test_map5095": float(result.top5)}
         box = result.box
-        return {"test_images": n_test, "test_map50": float(box.map50), "test_map5095": float(box.map),
-                "test_precision": float(box.mp), "test_recall": float(box.mr)}
+        out = {"test_images": n_test, "test_map50": float(box.map50), "test_map5095": float(box.map),
+               "test_precision": float(box.mp), "test_recall": float(box.mr)}
+        if job.get("task") == "pose":
+            out.update(test_pose_map50=float(result.pose.map50), test_pose_map5095=float(result.pose.map))
+        return out
     except Exception as exc:
         print(f"The test evaluation failed: {exc}", flush=True)
         return {}
@@ -432,6 +450,9 @@ def train(job, emit=emit):
                        # a classifier has accuracies, not boxes: top-1 / top-5 travel in map50 / map5095
                        map50=_metric(metrics, "metrics/mAP50(B)", "metrics/accuracy_top1"),
                        map5095=_metric(metrics, "metrics/mAP50-95(B)", "metrics/accuracy_top5"),
+                       # a pose model: its keypoint loss and the mAP of its keypoints (OKS)
+                       pose_loss=_metric(losses, "train/pose_loss"), pose_map50=_metric(metrics, "metrics/mAP50(P)"),
+                       pose_map5095=_metric(metrics, "metrics/mAP50-95(P)"),
                        fitness=fitness, best=is_best, seconds=now - started["t"])
             started["t"] = now
             best["last"] = row

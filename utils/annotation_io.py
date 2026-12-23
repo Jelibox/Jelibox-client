@@ -83,11 +83,25 @@ def _norm(v, size):
     return f"{max(0.0, min(1.0, v / size)):.6f}"
 
 
-def task_lines(task, bboxes, polygons, classes, w, h):
+def _keypoints_text(points, kpts, w, h):
+    """` x y v` of every keypoint (normalized), padded to `kpts` points; a missing one (v 0) is written 0 0 0."""
+    points = list(points or [])
+    out = []
+    for i in range(max(kpts, len(points))):
+        x, y, v = (list(points[i]) + [0, 0, 0])[:3] if i < len(points) else (0, 0, 0)
+        v = int(v) if v in (0, 1, 2) else 0
+        out.append(f" {_norm(x, w)} {_norm(y, h)} {v}" if v else " 0.000000 0.000000 0")
+    return "".join(out)
+
+
+def task_lines(task, bboxes, polygons, classes, w, h, kpts=0):
     """YOLO label lines of one picture for a task. Detection: boxes, and the bounding box of every polygon.
     Segmentation: polygons, and every box as a 4-point polygon (Ultralytics wants one kind per file).
+    Pose: every box with its keypoints (box[5] = [[x, y, v], ...] in pixels, padded to `kpts` points).
     Objects of a class that is not in `classes` are left out."""
     lines = []
+    if task == "pose":
+        return _pose_lines(list(bboxes) + [[*poly_box(pts), cls] for pts, cls in polygons if pts], classes, w, h, kpts)
     if task == "segmentation":
         shapes = [([(x1, y1), (x2, y1), (x2, y2), (x1, y2)], cls) for x1, y1, x2, y2, cls in bboxes]
         shapes += [(pts, cls) for pts, cls in polygons]
@@ -105,14 +119,27 @@ def task_lines(task, bboxes, polygons, classes, w, h):
     return lines
 
 
+def _pose_lines(bboxes, classes, w, h, kpts):
+    lines = []
+    for box in bboxes:
+        x1, y1, x2, y2, cls = box[:5]
+        if cls in classes:
+            x1, x2 = max(0.0, min(x1, w)), max(0.0, min(x2, w))
+            y1, y2 = max(0.0, min(y1, h)), max(0.0, min(y2, h))
+            lines.append(f"{classes.index(cls)} {_norm((x1 + x2) / 2, w)} {_norm((y1 + y2) / 2, h)} {_norm(x2 - x1, w)} "
+                         f"{_norm(y2 - y1, h)}" + _keypoints_text(box[5] if len(box) > 5 else [], kpts, w, h))
+    return lines
+
+
 def poly_box(points):
     xs, ys = [p[0] for p in points], [p[1] for p in points]
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def parse_yolo(text, classes, w, h):
+def parse_yolo(text, classes, w, h, task=None):
     """(boxes, polygons) in picture pixels from YOLO label text: 5 numbers = a box, 7 or more = a polygon. Lines of an
-    unknown class index or that do not parse are skipped."""
+    unknown class index or that do not parse are skipped. In the Pose task every line is a box followed by its
+    keypoints, which come as box[5] = [[x, y, v], ...] (a missing point is [0, 0, 0])."""
     boxes, polygons = [], []
     for line in text.splitlines():
         parts = line.split()
@@ -125,7 +152,14 @@ def parse_yolo(text, classes, w, h):
         if not 0 <= idx < len(classes):
             continue
         cls = classes[idx]
-        if len(values) == 4:
+        if task == "pose" and len(values) >= 4:
+            cx, cy, bw, bh = values[:4]
+            rest = values[4:]
+            points = [[round(rest[i] * w, 2), round(rest[i + 1] * h, 2), int(rest[i + 2])] if int(rest[i + 2]) in (1, 2)
+                      else [0, 0, 0] for i in range(0, len(rest) - 2, 3)]
+            boxes.append([round((cx - bw / 2) * w, 2), round((cy - bh / 2) * h, 2),
+                          round((cx + bw / 2) * w, 2), round((cy + bh / 2) * h, 2), cls, points])
+        elif len(values) == 4:
             cx, cy, bw, bh = values
             boxes.append([round((cx - bw / 2) * w, 2), round((cy - bh / 2) * h, 2),
                           round((cx + bw / 2) * w, 2), round((cy + bh / 2) * h, 2), cls])
@@ -134,23 +168,24 @@ def parse_yolo(text, classes, w, h):
     return boxes, polygons
 
 
-def read_label(labels_dir, img_name, classes, w, h):
+def read_label(labels_dir, img_name, classes, w, h, task=None):
     """(boxes, polygons) of a picture's label, or None when it has no label file."""
     path = os.path.join(labels_dir, os.path.splitext(img_name)[0] + ".txt")
     try:
         with open(path, encoding="utf-8") as f:
-            return parse_yolo(f.read(), classes, w, h)
+            return parse_yolo(f.read(), classes, w, h, task)
     except FileNotFoundError:
         return None
 
 
-def write_label(labels_dir, img_name, task, w, h, bboxes, polygons, classes):
-    """Write a picture's label for a task (an empty file when there is nothing: a background picture)."""
+def write_label(labels_dir, img_name, task, w, h, bboxes, polygons, classes, kpts=0):
+    """Write a picture's label for a task (an empty file when there is nothing: a background picture). `kpts` = the
+    keypoints of the Pose skeleton (shorter keypoint lists are padded with missing points)."""
     os.makedirs(labels_dir, exist_ok=True)
     path = os.path.join(labels_dir, os.path.splitext(img_name)[0] + ".txt")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        f.write("\n".join(task_lines(task, bboxes, polygons, classes, w, h)))
+        f.write("\n".join(task_lines(task, bboxes, polygons, classes, w, h, kpts)))
     os.replace(tmp, path)
 
 
@@ -178,15 +213,31 @@ def write_class(labels_dir, img_name, cls, classes):
     os.replace(tmp, path)
 
 
-def convert_label_text(text, task):
+def pad_pose_text(text, kpts):
+    """A Pose label with exactly `kpts` keypoints on every line (Ultralytics wants the kpt_shape of data.yaml): points
+    the skeleton got after the line was saved are added as missing, extra ones are cut off."""
+    out = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 5:
+            continue
+        points = parts[5:5 + 3 * kpts]
+        out.append(" ".join(parts[:5] + points + ["0.000000", "0.000000", "0"] * (kpts - len(points) // 3)))
+    return "\n".join(out)
+
+
+def convert_label_text(text, task, source=None):
     """A YOLO label converted to the format of `task`, in normalized numbers (no picture size needed): detection
-    takes the bounding box of a polygon, segmentation turns a box into a 4-point polygon."""
+    takes the bounding box of a polygon, segmentation turns a box into a 4-point polygon. A Pose label (`source`
+    "pose") gives its boxes."""
     out = []
     for line in text.splitlines():
         parts = line.split()
         if len(parts) < 5:
             continue
         cls, v = parts[0], [float(x) for x in parts[1:]]
+        if source == "pose":
+            v = v[:4]
         if task == "segmentation" and len(v) == 4:
             cx, cy, w, h = v
             x1, y1, x2, y2 = cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2

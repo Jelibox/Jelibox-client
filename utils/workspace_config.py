@@ -37,7 +37,7 @@ Layout:
           "model": "sam2.1_b.pt", "imgsz": 1024, "max_references": 6, "min_score": 0.05
         },
         "batch": {"only_unlabeled": true}  # Auto-annotate all images
-      }}},
+      }}},                                 # tasks.pose also has "skeleton" (utils/skeleton.py)
       "preview": {"image": ""},
       "legacy": {"classes": [...], "label_assistant": {...}}   # a 2.x config of a workspace with no task yet
     }
@@ -53,7 +53,7 @@ import copy
 import json
 import os
 
-from . import tasks as task_ids
+from . import skeleton, tasks as task_ids
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CONFIGS_ROOT = os.path.join(BASE_DIR, "configs")
@@ -253,18 +253,21 @@ def _normalize_assistant(raw_assistant):
     return assistant
 
 
-def _normalize_task(raw):
+def _normalize_task(raw, task=None):
     raw = raw if isinstance(raw, dict) else {}
     classes = raw.get("classes")
     classes = [c for c in classes if isinstance(c, str)] if isinstance(classes, list) else []
-    return {"classes": classes, "label_assistant": _normalize_assistant(raw.get("label_assistant"))}
+    out = {"classes": classes, "label_assistant": _normalize_assistant(raw.get("label_assistant"))}
+    if task == task_ids.POSE:                                          # the keypoints every object has
+        out["skeleton"] = skeleton.normalize(raw.get("skeleton"))
+    return out
 
 
 def _normalize(data):
     """Fill in anything missing / malformed so callers can rely on the schema."""
     raw_tasks = data.get("tasks")
     raw_tasks = raw_tasks if isinstance(raw_tasks, dict) else {}
-    tasks = {t: _normalize_task(raw_tasks[t]) for t in task_ids.IDS if t in raw_tasks}
+    tasks = {t: _normalize_task(raw_tasks[t], t) for t in task_ids.IDS if t in raw_tasks}
     raw_preview = data.get("preview")
     image = raw_preview.get("image") if isinstance(raw_preview, dict) else ""
     preview = {"image": image if isinstance(image, str) else ""}       # the picture the augmentation previews use
@@ -334,7 +337,7 @@ def legacy_classes(workspace_name):
 def add_task(workspace_name, task, classes, assistant=None):
     """Give a workspace a task (its classes, and Label Assistant settings to start from)."""
     data = load(workspace_name) or _normalize({})
-    data["tasks"][task] = _normalize_task({"classes": list(classes), "label_assistant": assistant})
+    data["tasks"][task] = _normalize_task({"classes": list(classes), "label_assistant": assistant}, task)
     save(workspace_name, data)
 
 
@@ -357,7 +360,7 @@ def set_classes(workspace_name, classes, task=task_ids.DEFAULT):
     YOLO-World, YOLOE and LocateAnything target classes (and custom-head class mappings) that point at a class
     which no longer exists are removed. Returns the list of removed target prompts."""
     data = load(workspace_name) or _normalize({})
-    entry = data["tasks"].setdefault(task, _normalize_task({}))
+    entry = data["tasks"].setdefault(task, _normalize_task({}, task))
     entry["classes"] = list(classes)
     assistant = entry["label_assistant"]
     removed = []
@@ -368,6 +371,20 @@ def set_classes(workspace_name, classes, task=task_ids.DEFAULT):
         holder["class_map"] = {k: v for k, v in holder["class_map"].items() if v in entry["classes"]}
     save(workspace_name, data)
     return removed
+
+
+# ---------------------------------------------------------------- pose skeleton
+def get_skeleton(workspace_name):
+    """The skeleton of the workspace's Pose task (the COCO person template when it has none yet)."""
+    data = load(workspace_name)
+    entry = data["tasks"].get(task_ids.POSE) if data else None
+    return entry["skeleton"] if entry else skeleton.normalize(None)
+
+
+def set_skeleton(workspace_name, value):
+    data = load(workspace_name) or _normalize({})
+    data["tasks"].setdefault(task_ids.POSE, _normalize_task({}, task_ids.POSE))["skeleton"] = skeleton.normalize(value)
+    save(workspace_name, data)
 
 
 # ------------------------------------------------- augmentation preview picture
@@ -392,7 +409,7 @@ def get_assistant(workspace_name, task=task_ids.DEFAULT):
 
 def set_assistant(workspace_name, assistant, task=task_ids.DEFAULT):
     data = load(workspace_name) or _normalize({})
-    data["tasks"].setdefault(task, _normalize_task({}))["label_assistant"] = assistant
+    data["tasks"].setdefault(task, _normalize_task({}, task))["label_assistant"] = assistant
     save(workspace_name, data)
 
 

@@ -9,172 +9,176 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
+### Added
+
+- **Pose.** The fourth task: draw a box and click its points in order (Shift+click = hidden, N skips a point, right-click a point to hide or remove it, drag to move it). One skeleton per workspace (the Skeleton window: point names, lines, left / right mirror pairs; the 17 COCO person points to start with). Add Workspace reads YOLO pose and COCO keypoints and takes their skeleton, Export Dataset writes YOLO pose (kpt_shape, flip_idx) or COCO keypoints with mirrored copies swapping left and right, Train trains a -pose model and shows the keypoint mAP, Infer and Auto-annotate add boxes with their points, and Claude can write keypoints inside a run.
+
 ## [3.1.0] - 2026-12-23
 
-### Added
-
-- **Image Classification.** The third task: press 1-9 (or click a class) to give a picture its class and move on, 0 takes it off. Add Workspace reads the class from the folders (cat/a.jpg, train/dog/b.jpg), Export Dataset writes a folder per class (YOLO-cls / ImageNet) or a CSV, Train trains a -cls model and shows top-1 / top-5 accuracy, Infer and Auto-annotate classify with the trained (or a browsed) model, Analyze counts pictures per class, and Claude can set a picture's class inside a run.
-
-### Fixed
-
+### Added
+
+- **Image Classification.** The third task: press 1-9 (or click a class) to give a picture its class and move on, 0 takes it off. Add Workspace reads the class from the folders (cat/a.jpg, train/dog/b.jpg), Export Dataset writes a folder per class (YOLO-cls / ImageNet) or a CSV, Train trains a -cls model and shows top-1 / top-5 accuracy, Infer and Auto-annotate classify with the trained (or a browsed) model, Analyze counts pictures per class, and Claude can set a picture's class inside a run.
+
+### Fixed
+
 - SAM 2 Dynamic: a saved picture became a reference of the right task again, and deleting a picture forgets it as a reference (both still used the 2.x key since 3.0.0).
 
 ## [3.0.0] - 2026-12-23
 
-### Changed
-
-- **Jelibox works by task now, like Roboflow.** After sign in you choose what to annotate: Object Detection or Object Segmentation (Pose and Image Classification are shown and come in a next version). The workspace list shows the workspaces of that task on top and the others below, with **Copy here** to give a workspace another task: its pictures are shared, never copied, and boxes / outlines are converted where that makes sense. Every task has its own annotations, classes, Label Assistant mode and trained model, so an export or a training never mixes two tasks. In Object Detection the editor draws boxes only.
+### Changed
+
+- **Jelibox works by task now, like Roboflow.** After sign in you choose what to annotate: Object Detection or Object Segmentation (Pose and Image Classification are shown and come in a next version). The workspace list shows the workspaces of that task on top and the others below, with **Copy here** to give a workspace another task: its pictures are shared, never copied, and boxes / outlines are converted where that makes sense. Every task has its own annotations, classes, Label Assistant mode and trained model, so an export or a training never mixes two tasks. In Object Detection the editor draws boxes only.
 - **New storage: `annotations/<task>/<workspace>/` (YOLO labels) replaces `vocdataset/` and `YOLOdataset/`.** The first start after the update moves everything by itself (boxes -> Object Detection, polygons -> Object Segmentation, both -> both), with split tags, Claude's runs and trained models (`models/<workspace>/<task>/`). Every object is counted before and after; only when they match are the old folders zipped to `backup/annotations-v2.zip` and deleted. VOC and COCO stay as export formats.
 
 ## [2.2.0] - 2026-12-23
 
-### Added
-
-- **YOLOE, a fifth Label Assistant mode.** Describe what to find in words like YOLO-World; the `yoloe-11s/m/l-seg` models also draw outlines in polygon mode. The model (30-100 MB) and its text encoder (about 600 MB) download once into `models/_yoloe` after you confirm; checked on a CPU with `yoloe-11s-seg`. The mode window now scrolls when there are more modes than fit.
-
-### Changed
-
+### Added
+
+- **YOLOE, a fifth Label Assistant mode.** Describe what to find in words like YOLO-World; the `yoloe-11s/m/l-seg` models also draw outlines in polygon mode. The model (30-100 MB) and its text encoder (about 600 MB) download once into `models/_yoloe` after you confirm; checked on a CPU with `yoloe-11s-seg`. The mode window now scrolls when there are more modes than fit.
+
+### Changed
+
 - **Every picture has a split from the moment it is added, and the Train window follows it.** Add Workspace (and the "+" on a workspace) now asks for the Train / Valid / Test shares (a colour bar, 70 / 20 / 10 by default, plus a Mix box) and tags every new picture right away; pictures that come with a split of their own (a Jelibox export, train / valid / test folders) keep it. The Train window no longer has a split bar, **Refresh** no longer tags anything and the training never tags: it uses the tags as they are, and a picture without one (from an older version) trains. The window shows the split now, and the new **Re-split** button gives every picture of the workspace a new split at shares you choose, in order or mixed. **Re-split replaces Mix picture and Reset tags.**
 
 ## [2.1.1] - 2026-12-14
 
-### Changed
-
+### Changed
+
 - **Mix picture replaces the "Mix the pictures before tagging them" box in the Train window.** The new **Mix picture** button next to **Reset tags** mixes the labelled pictures (and the background ones when that box is ticked) and tags ALL of them again at the Train / Valid / Test shares of the bar, in one go. The tags they had are replaced (it asks first). **Refresh** tags only the pictures that have none, in order.
 
 ## [2.1.0] - 2026-12-13
 
-### Added
-
-- **More tools for Claude, cheaper than guessing.** `get_workspace_config` (classes, mode, the model auto-annotate would use, confidence), `find_duplicates` (look-alike pictures by perceptual hash, with a distance), `diff_run` (per picture: boxes kept, moved, class changed, removed, added, from the annotations alone), `list_images` filters (class, number of boxes, size), and `auto_annotate` options `names_file`, `only_with_classes` and `replace_classes` (remove the boxes of a class inside the run and detect again in one call). `delete_images` lets Claude PROPOSE deleting pictures (duplicates, say): nothing is deleted until you press Accept in Review (the editor shows 'Claude proposes deleting this picture' with Delete / Keep it); a picture you edited meanwhile is never deleted.
-- **Claude changes boxes by operation, not by rewriting them.** New tools `edit_boxes` (grow a box upward by a factor, shift, scale, set class, delete, add) and `apply_edits_file` (the same edits read from a JSON file Claude wrote with a script) send decisions instead of coordinates, so a long review job costs far fewer tokens. Everything is still one run you can review and revert; the answer is only how many pictures changed. Claude's instructions now also say to sort pictures by script or by `find_suspects` first, look only at the doubtful ones, and work in sessions of about 300 pictures.
-- **Claude Code inside the page.** The editor's **Claude** button opens a chat where Claude Code annotates, looks for mistakes and runs the Label Assistant for you, with no terminal on the computer you browse from and no API key: it runs the Claude Code that is installed and signed in on the server (sign in once there). The button is locked (greyed out, with the reason as its tooltip) while Claude Code is not installed or not signed in on the server, and the server refuses the chat too. Slash commands (`/compact`, `/clear`, `/model`, `/artifacts`, `/help`), a context indicator, Claude Code's own auto-compact, and chats that are kept across restarts. Claude gets Jelibox's tools (`utils/mcp_server.py`) with a short-lived token for the workspace, and, unless an administrator switches "code" off (Users > Claude Code), Bash / Read / Write / Edit / Glob / Grep in `temp/claude-work`, plus self-contained HTML pages it can show in a sandboxed window (`temp/claude-work/artifacts`). Code mode is real command execution on the server for everyone signed in. Claude Code sends the text and pictures to Anthropic, which the docs now say.
+### Added
+
+- **More tools for Claude, cheaper than guessing.** `get_workspace_config` (classes, mode, the model auto-annotate would use, confidence), `find_duplicates` (look-alike pictures by perceptual hash, with a distance), `diff_run` (per picture: boxes kept, moved, class changed, removed, added, from the annotations alone), `list_images` filters (class, number of boxes, size), and `auto_annotate` options `names_file`, `only_with_classes` and `replace_classes` (remove the boxes of a class inside the run and detect again in one call). `delete_images` lets Claude PROPOSE deleting pictures (duplicates, say): nothing is deleted until you press Accept in Review (the editor shows 'Claude proposes deleting this picture' with Delete / Keep it); a picture you edited meanwhile is never deleted.
+- **Claude changes boxes by operation, not by rewriting them.** New tools `edit_boxes` (grow a box upward by a factor, shift, scale, set class, delete, add) and `apply_edits_file` (the same edits read from a JSON file Claude wrote with a script) send decisions instead of coordinates, so a long review job costs far fewer tokens. Everything is still one run you can review and revert; the answer is only how many pictures changed. Claude's instructions now also say to sort pictures by script or by `find_suspects` first, look only at the doubtful ones, and work in sessions of about 300 pictures.
+- **Claude Code inside the page.** The editor's **Claude** button opens a chat where Claude Code annotates, looks for mistakes and runs the Label Assistant for you, with no terminal on the computer you browse from and no API key: it runs the Claude Code that is installed and signed in on the server (sign in once there). The button is locked (greyed out, with the reason as its tooltip) while Claude Code is not installed or not signed in on the server, and the server refuses the chat too. Slash commands (`/compact`, `/clear`, `/model`, `/artifacts`, `/help`), a context indicator, Claude Code's own auto-compact, and chats that are kept across restarts. Claude gets Jelibox's tools (`utils/mcp_server.py`) with a short-lived token for the workspace, and, unless an administrator switches "code" off (Users > Claude Code), Bash / Read / Write / Edit / Glob / Grep in `temp/claude-work`, plus self-contained HTML pages it can show in a sandboxed window (`temp/claude-work/artifacts`). Code mode is real command execution on the server for everyone signed in. Claude Code sends the text and pictures to Anthropic, which the docs now say.
 - **Everything Claude writes is a run you can review and revert.** The editor's **Review** button, a check box above the split tag (Accept / Revert / Next) and the review dialog (accept or revert a run) show what Claude wrote; reverting puts the old annotations back, never over pictures you edited since, and Claude cannot approve its own work. Its pictures are not SAM 2 references until accepted; tags and classes are never changed.
 
 ## [2.0.0] - 2026-12-12
 
-### Removed
-
-- **The Tkinter desktop version.** Jelibox is the web version only now: `Annotator.py` and every window (the workspace picker, the annotation window, the Train, Export, Analyze and Label Assistant dialogs), Move Jelibox, the Streamlit stream page and the old training scripts are gone. Use the browser: http://localhost:8420.
-
-### Changed
-
+### Removed
+
+- **The Tkinter desktop version.** Jelibox is the web version only now: `Annotator.py` and every window (the workspace picker, the annotation window, the Train, Export, Analyze and Label Assistant dialogs), Move Jelibox, the Streamlit stream page and the old training scripts are gone. Use the browser: http://localhost:8420.
+
+### Changed
+
 - **The installers install the web server always.** The question is now "start the web server when you sign in / when the computer boots?" (Yes adds the Startup shortcut / systemd user service, No removes it); the web packages are installed either way, and Python no longer needs Tkinter. The Desktop shortcut and the Application Menu entry now start the server if it is not running and open the page in your browser (`utils/open_web.py`).
 
 ## [1.9.0] - 2026-12-07
 
-### Added
-
-- **Analyze Dataset (web): "Show examples".** Shows real pictures with the small objects boxed (the whole picture and a zoomed view of the object), with their size in pixels, so a limit like 32 px means something. The objects are the ones under the small-object limit, from the smallest upwards (the smallest ones overall when none is under it); "Show other examples" picks others. Read-only.
-- **Split tags: every picture keeps its train / valid / test part** (like the tags on Roboflow), so the split is the same in every training and every export. The tag is saved per picture in `YOLOdataset/<workspace>/splits.json`. A picture without a tag gets one the first time a training or an export needs a split (at the shares you chose, by position or mixed) and keeps it; pictures added later get theirs without moving the old ones. Ways to give a tag: the Train window (**Refresh** tags the pictures that have none, **Mix** makes that random, **Reset tags** takes them all off), a **Split tag** box above the classes in the annotation editor (web: Train / Valid / Test, the active one is the saved tag, click it again to remove it), or simply by training or exporting. The Train window and Export Dataset use the tags; the shares only decide for pictures that have none. A run that goes on keeps its own validation pictures as before. The Custom Model "head only" kind still splits the last pictures by position.
-- **Export Dataset writes `jelibox_splits.json`** (which picture went to train / valid / test) in the export folder, and **Add Workspace reads it back**, so a dataset exported from one Jelibox keeps its split in another. A folder from another tool with `train/`, `valid/` (or `val/`) and `test/` folders (Roboflow, Ultralytics) gives the same tags from those folder names; a single folder called `test` alone is not taken for a split. The web page says so before adding.
+### Added
+
+- **Analyze Dataset (web): "Show examples".** Shows real pictures with the small objects boxed (the whole picture and a zoomed view of the object), with their size in pixels, so a limit like 32 px means something. The objects are the ones under the small-object limit, from the smallest upwards (the smallest ones overall when none is under it); "Show other examples" picks others. Read-only.
+- **Split tags: every picture keeps its train / valid / test part** (like the tags on Roboflow), so the split is the same in every training and every export. The tag is saved per picture in `YOLOdataset/<workspace>/splits.json`. A picture without a tag gets one the first time a training or an export needs a split (at the shares you chose, by position or mixed) and keeps it; pictures added later get theirs without moving the old ones. Ways to give a tag: the Train window (**Refresh** tags the pictures that have none, **Mix** makes that random, **Reset tags** takes them all off), a **Split tag** box above the classes in the annotation editor (web: Train / Valid / Test, the active one is the saved tag, click it again to remove it), or simply by training or exporting. The Train window and Export Dataset use the tags; the shares only decide for pictures that have none. A run that goes on keeps its own validation pictures as before. The Custom Model "head only" kind still splits the last pictures by position.
+- **Export Dataset writes `jelibox_splits.json`** (which picture went to train / valid / test) in the export folder, and **Add Workspace reads it back**, so a dataset exported from one Jelibox keeps its split in another. A folder from another tool with `train/`, `valid/` (or `val/`) and `test/` folders (Roboflow, Ultralytics) gives the same tags from those folder names; a single folder called `test` alone is not taken for a split. The web page says so before adding.
 - **Annotation editor (web): the size of every object.** The Information panel lists the width x height of each box and polygon of the open picture in original pixels (up to 40, plus the smallest shortest side).
 
 ## [1.8.0] - 2026-11-30
 
-### Fixed
-
-- **Auto-annotate all saves the pictures where nothing was found.** They were left without any file, so they never counted as labelled. A picture with no annotations and no detection is now saved empty (a background picture); one that already had annotations is still left alone.
-
-### Added
-
-- **Reduce picture size when adding a dataset** (web: a checkbox in Add Workspace). The pictures are re-saved at a lower JPEG quality while they are copied (85 by default) and, only if you choose it, with the longest side brought down to 1920 / 1280 / 1024 / 800 / 640 px (the default is **keep the size**; pictures already smaller than the limit keep their size). A picture whose re-saved file would not be smaller is copied as it is. The boxes and polygons are scaled with the pictures, for Pascal VOC, YOLO and COCO alike, and the XML is written at the new size. Your original files are not changed. The room check counts the reduced size (a few pictures are really reduced to measure it), and the result says "Pictures 21.0 GB → 6.2 GB". For a disk that is too small for the dataset as it is (a Kaggle notebook's 20 GB output folder, for example).
+### Fixed
+
+- **Auto-annotate all saves the pictures where nothing was found.** They were left without any file, so they never counted as labelled. A picture with no annotations and no detection is now saved empty (a background picture); one that already had annotations is still left alone.
+
+### Added
+
+- **Reduce picture size when adding a dataset** (web: a checkbox in Add Workspace). The pictures are re-saved at a lower JPEG quality while they are copied (85 by default) and, only if you choose it, with the longest side brought down to 1920 / 1280 / 1024 / 800 / 640 px (the default is **keep the size**; pictures already smaller than the limit keep their size). A picture whose re-saved file would not be smaller is copied as it is. The boxes and polygons are scaled with the pictures, for Pascal VOC, YOLO and COCO alike, and the XML is written at the new size. Your original files are not changed. The room check counts the reduced size (a few pictures are really reduced to measure it), and the result says "Pictures 21.0 GB → 6.2 GB". For a disk that is too small for the dataset as it is (a Kaggle notebook's 20 GB output folder, for example).
 - **`JELIBOX_UNPACK_DIR`** (web server): where the archives of a folder on the server are unpacked, when the disk of the Jelibox folder is too small for the unpacked files (`JELIBOX_UNPACK_DIR=/tmp/jelibox-unpack python utils/server.py`).
 
 ## [1.7.1] - 2026-11-30
 
-### Fixed
-
+### Fixed
+
 - **Web: a folder on the server that holds archives is now unpacked.** Add Workspace with **Folder on the server** only looked at loose files, so a folder made of `.zip` / `.rar` / `.7z` files (split ones too) answered "No images or videos found" or found no classes. The archives are now unpacked into `temp/archives/` (with an "Unpacking ..." line in the progress) and read together with the loose files; the scan and the import share one unpacking, the chosen folder and its archives are never changed, and the unpacked copy is removed when the import ends.
 
 ## [1.7.0] - 2026-11-30
 
-### Changed
-
-- **Adding a big dataset is much faster on slow disks.** The annotation files are read many at a time (32 at once) instead of one by one: reading the classes before the import, the two passes of the VOC / YOLO conversion and copying the pictures. A network disk such as Kaggle's `/kaggle/input` answers each file slowly but many at once, so a dataset of hundreds of thousands of files that took half an hour or more is read in a fraction of that (measured with 5 ms per file: 10.8 s one by one, 0.4 s many at a time). The result is the same files as before, in the same order. The VOC conversion also no longer keeps every file's XML tree in memory.
-- **A progress bar and real counts in Add Workspace.** While a folder is read the dialog shows a bar and lines such as "Listing the files ... 6,000 found" and "Reading the annotations 12,000 / 170,000" with the time so far.
-
-### Added
-
-- **Skip the check, add now.** While a big folder is being read, a button stops the reading and starts the import straight away (it reads the folder itself and finds the classes while adding). Cancel stops the reading on the server too.
+### Changed
+
+- **Adding a big dataset is much faster on slow disks.** The annotation files are read many at a time (32 at once) instead of one by one: reading the classes before the import, the two passes of the VOC / YOLO conversion and copying the pictures. A network disk such as Kaggle's `/kaggle/input` answers each file slowly but many at once, so a dataset of hundreds of thousands of files that took half an hour or more is read in a fraction of that (measured with 5 ms per file: 10.8 s one by one, 0.4 s many at a time). The result is the same files as before, in the same order. The VOC conversion also no longer keeps every file's XML tree in memory.
+- **A progress bar and real counts in Add Workspace.** While a folder is read the dialog shows a bar and lines such as "Listing the files ... 6,000 found" and "Reading the annotations 12,000 / 170,000" with the time so far.
+
+### Added
+
+- **Skip the check, add now.** While a big folder is being read, a button stops the reading and starts the import straight away (it reads the folder itself and finds the classes while adding). Cancel stops the reading on the server too.
 - **Disk space is checked before the pictures are copied.** Jelibox estimates the size of the pictures (a sample times their number) and refuses at once, with the numbers, when they clearly do not fit where it keeps its datasets, instead of failing hours later with a full disk.
 
 ## [1.6.1] - 2026-11-30
 
-### Fixed
-
+### Fixed
+
 - **Adding a big dataset through a tunnel no longer ends in silence.** Unpacking a big `.zip` / `.rar` and reading its annotations happened inside ONE web request, and a tunnel or proxy in front of the server (Cloudflare, as in a Kaggle notebook) cuts a request after about 100 seconds: the page showed no classes and the "Reading the folder" line simply vanished, because the cut answer has an empty status text. Reading the folder is now a job (`POST /api/scan/start`) the page polls every 0.7 s, with a line that says what is happening ("Unpacking ...", "Reading the pictures and annotations ...") and the seconds so far; the import unpacks inside its own job too and no longer reads the whole dataset a second time before it starts; two requests for the same upload never unpack it twice; and a cut connection is now explained ("HTTP 524 ... the server may still be working") instead of showing nothing.
 
 ## [1.6.0] - 2026-11-26
 
-### Added
-
-- **A full training can be paused and resumed, also in another session.** Every full YOLO training now keeps `run_state.json` and `resume_point.pt` in `models/<workspace>/yolo_run/` (the copy of the checkpoint is made after every saved epoch) and records how it ended: *paused* (**Pause (continue later)** in the progress window, or the new **Pause after (hours)** setting, which stops after the last epoch that fits in a Kaggle session), *cut off* (the server stopped, the session ended, the power went), *failed*, or ended on purpose (*Finish early*, **Stop now**, all epochs run). Only the first three can go on: the Train window then shows a **Resume** card (ticked by default; the only settings are the batch size and the session limit) and goes on from the saved epoch with the same optimizer and learning-rate schedule, the same settings and the same validation and test pictures (their file names are in `run_state.json`; every other picture trains). The state also keeps the number of labelled pictures and annotations: when the dataset has a different count Resume is refused ("the dataset is not the one this run was trained with") even though the model is there. A new training asks before it deletes a saved run.
-- **Carry a run to another session.** **Download checkpoint** (Train window) and **Keep a copy on this computer** (Chrome / Edge: the page rewrites one file on your computer after every epoch while it stays open, so a Kaggle session that ends takes nothing with it) make a `.zip` holding a *model folder*: `jelibox-model.json` plus the files that belong in `models/<workspace>`. Upload that folder or `.zip` with **Add Workspace** (together with the dataset, or alone into a workspace that exists): Jelibox recognises the marker, does not read it as a dataset and puts the files in `models/<workspace>`, then Resume is offered. A new workspace takes its classes from the folder when none are typed. The desktop installs such a folder too; resuming is in the web version's Train window.
-
-### Fixed
-
+### Added
+
+- **A full training can be paused and resumed, also in another session.** Every full YOLO training now keeps `run_state.json` and `resume_point.pt` in `models/<workspace>/yolo_run/` (the copy of the checkpoint is made after every saved epoch) and records how it ended: *paused* (**Pause (continue later)** in the progress window, or the new **Pause after (hours)** setting, which stops after the last epoch that fits in a Kaggle session), *cut off* (the server stopped, the session ended, the power went), *failed*, or ended on purpose (*Finish early*, **Stop now**, all epochs run). Only the first three can go on: the Train window then shows a **Resume** card (ticked by default; the only settings are the batch size and the session limit) and goes on from the saved epoch with the same optimizer and learning-rate schedule, the same settings and the same validation and test pictures (their file names are in `run_state.json`; every other picture trains). The state also keeps the number of labelled pictures and annotations: when the dataset has a different count Resume is refused ("the dataset is not the one this run was trained with") even though the model is there. A new training asks before it deletes a saved run.
+- **Carry a run to another session.** **Download checkpoint** (Train window) and **Keep a copy on this computer** (Chrome / Edge: the page rewrites one file on your computer after every epoch while it stays open, so a Kaggle session that ends takes nothing with it) make a `.zip` holding a *model folder*: `jelibox-model.json` plus the files that belong in `models/<workspace>`. Upload that folder or `.zip` with **Add Workspace** (together with the dataset, or alone into a workspace that exists): Jelibox recognises the marker, does not read it as a dataset and puts the files in `models/<workspace>`, then Resume is offered. A new workspace takes its classes from the folder when none are typed. The desktop installs such a folder too; resuming is in the web version's Train window.
+
+### Fixed
+
 - **A training started by the web server could be ended by the server itself.** On Linux the operating system ends a child process when the *thread* that started it ends, and a web server's worker threads come and go; the training is now started by one thread that lives as long as the server. (This is also why 8 tests of the web training had been failing on some machines.)
 
 ## [1.5.0] - 2026-11-25
 
-### Added
-
-- **Add Workspace opens archives.** `.zip`, `.rar` and `.7z` files found anywhere in the folder (desktop and web) are unpacked and read together with the loose files, so annotations in `annotations.rar` and pictures in `fire.part1.rar`, `fire.part2.rar` ... become one dataset. Split archives are recognised by their names (`name.part1.rar`, `name.rar` + `name.r00`, `name.7z.001`); a missing part is named in the message, a password-protected or damaged archive is reported, and archives inside archives are opened too (three levels). On the desktop the unpacked copy lives in `temp/archives/` until the window closes and the chosen folder is never touched; on the web the uploaded archive files are unpacked in the upload's staging folder and then deleted. The web upload picker accepts the new archive types. `requirements.txt` gains `py7zz`, a Python package that brings the 7-Zip program inside Jelibox's own environment (no system install, no administrator rights): run the installer again to get it.
-
-### Changed
-
+### Added
+
+- **Add Workspace opens archives.** `.zip`, `.rar` and `.7z` files found anywhere in the folder (desktop and web) are unpacked and read together with the loose files, so annotations in `annotations.rar` and pictures in `fire.part1.rar`, `fire.part2.rar` ... become one dataset. Split archives are recognised by their names (`name.part1.rar`, `name.rar` + `name.r00`, `name.7z.001`); a missing part is named in the message, a password-protected or damaged archive is reported, and archives inside archives are opened too (three levels). On the desktop the unpacked copy lives in `temp/archives/` until the window closes and the chosen folder is never touched; on the web the uploaded archive files are unpacked in the upload's staging folder and then deleted. The web upload picker accepts the new archive types. `requirements.txt` gains `py7zz`, a Python package that brings the 7-Zip program inside Jelibox's own environment (no system install, no administrator rights): run the installer again to get it.
+
+### Changed
+
 - **The Server resources panel shows every GPU.** With several GPUs (the two T4s of a Kaggle notebook) the GPU usage tile shows their average load and the GPU temperature tile the hottest one; the line under each names every GPU. It used to show the first GPU only, which looked like the second one was idle.
 
 ## [1.4.0] - 2026-11-25
 
-### Changed
-
+### Changed
+
 - **Training uses every GPU, with mixed precision.** Full YOLO training now runs on all the NVIDIA GPUs PyTorch can see (for example the two T4s of a Kaggle notebook) instead of only the first, and mixed precision (AMP) is on whenever a GPU is used (it was always off), which is faster and needs less GPU memory. With several GPUs the batch is rounded down to a multiple of their number so each gets the same share, the table still shows one row per epoch, and **Finish early** takes effect at the end of the running epoch. **Stop now** ends all the GPU workers (on Linux too). One GPU or the CPU: nothing changes except AMP. `requirements.txt` gains `cloudpickle`; run the installer again to get it (Ultralytics would otherwise install it at the first multi-GPU run).
 
 ## [1.3.0] - 2026-11-25
 
-### Changed
-
-- **The website says it is the official one.** The page at jelibox.github.io now carries "Official Jelibox Website" (title, top bar, footer) and names the only official download, `github.com/Jelibox/Jelibox-client`; the web app's sign-in page names it too. A copy of Jelibox from anywhere else is not ours.
-
-### Added
-
+### Changed
+
+- **The website says it is the official one.** The page at jelibox.github.io now carries "Official Jelibox Website" (title, top bar, footer) and names the only official download, `github.com/Jelibox/Jelibox-client`; the web app's sign-in page names it too. A copy of Jelibox from anywhere else is not ours.
+
+### Added
+
 - **Export Model can give you the trained `.pt` file itself.** A new first format, **PyTorch (.pt)**, in the app and in the web: no conversion, the model of the workspace is copied as `<workspace>.pt` (in the web your browser downloads it). Handy when Jelibox runs on a remote server such as a Kaggle notebook and the model has to come back to your computer.
 
 ## [1.2.0] - 2026-11-17
 
-### Changed
-
-- **The picture list can be limited to one class.** A **Class** box under the search field (app and web) lists only the pictures that have an object of that class, for example every picture with "person". It combines with the text search.
+### Changed
+
+- **The picture list can be limited to one class.** A **Class** box under the search field (app and web) lists only the pictures that have an object of that class, for example every picture with "person". It combines with the text search.
 - A class name can now be up to 32 characters long (was 16), in the app and in the web.
 
 ## [1.1.1] - 2026-11-01
 
-### Fixed
-- **YouTube downloads need a JavaScript runtime, and the installers now provide one.** Without it YouTube answered "Requested format is not available". `requirements.txt` now has `yt-dlp[default]` and the Deno team's `deno` pip package (about 40 MB, inside Jelibox's own environment: no system install, PATH untouched; Windows x64, macOS, Linux x86_64 / arm64). Run the installer again to get it. The error text now explains this case.
+### Fixed
+- **YouTube downloads need a JavaScript runtime, and the installers now provide one.** Without it YouTube answered "Requested format is not available". `requirements.txt` now has `yt-dlp[default]` and the Deno team's `deno` pip package (about 40 MB, inside Jelibox's own environment: no system install, PATH untouched; Windows x64, macOS, Linux x86_64 / arm64). Run the installer again to get it. The error text now explains this case.
 - **After an update the browser could keep running the old web page.** Scripts and styles of the web version are now checked for a newer copy on every load (a cheap "not modified" answer when nothing changed), so a new button shows up without a hard refresh.
 
 ## [1.1.0] - 2026-11-01
 
-### Added
-- **Stream in the web version.** The Stream button is back in the browser editor: run your trained model on a video you upload or on a YouTube link (the server downloads it, up to 720p) and watch the detections live, with FPS, frames, detections and a confidence slider that works while it plays. Videos are kept in `temp/stream` on the server; **Clear cache** deletes them, together with the junk in `temp/` (unfinished downloads, uploads and exports nobody picked up), after listing what it will delete. Only YouTube links are accepted, and one model job (Stream, Infer, Auto-annotate) runs at a time.
-
-### Fixed
-- **Desktop Stream: a YouTube link is downloaded first and played from the file.** OpenCV cannot open the direct address yt-dlp finds, so a YouTube link never started. If YouTube refuses the download, the page now says why (update yt-dlp, or use a video file) instead of doing nothing, and a video that cannot be opened shows a message instead of looping.
-- **Web: Repeat copied the wrong picture.** Repeat now always copies the picture you just left, like the desktop. It used to remember only the last picture that was actually saved, so after an assistant run left a picture empty, going back to the previous picture and forward again repeated the empty one.
-
-### Changed
+### Added
+- **Stream in the web version.** The Stream button is back in the browser editor: run your trained model on a video you upload or on a YouTube link (the server downloads it, up to 720p) and watch the detections live, with FPS, frames, detections and a confidence slider that works while it plays. Videos are kept in `temp/stream` on the server; **Clear cache** deletes them, together with the junk in `temp/` (unfinished downloads, uploads and exports nobody picked up), after listing what it will delete. Only YouTube links are accepted, and one model job (Stream, Infer, Auto-annotate) runs at a time.
+
+### Fixed
+- **Desktop Stream: a YouTube link is downloaded first and played from the file.** OpenCV cannot open the direct address yt-dlp finds, so a YouTube link never started. If YouTube refuses the download, the page now says why (update yt-dlp, or use a video file) instead of doing nothing, and a video that cannot be opened shows a message instead of looping.
+- **Web: Repeat copied the wrong picture.** Repeat now always copies the picture you just left, like the desktop. It used to remember only the last picture that was actually saved, so after an assistant run left a picture empty, going back to the previous picture and forward again repeated the empty one.
+
+### Changed
 - An update never leaves the web server switched off: if an update stops half way (for example a failed PyTorch download), the web server that was running is started again, on Linux and on Windows. A finished update restarts it with the new code, as before.
 
 ## [1.0.2] - 2026-10-29
 
-### Fixed
+### Fixed
 - Releases 1.0.0 and 1.0.1 were never published because two tests failed on Ubuntu (the tests, not the app). 1.0.2 is the first release of the web version that the one-line installers can download.
 
 ## [1.0.1] - 2026-10-29
 
-### Fixed
+### Fixed
 - The Linux installer now retries the PyTorch download (5 times, 60 s timeout, like Windows) and stops with a clear message when `download.pytorch.org` cannot be reached, instead of carrying on without PyTorch.
 
 ## [1.0.0] - 2026-10-29

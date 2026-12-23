@@ -466,7 +466,8 @@ function addWorkspace(existing) {
       h('button', { class: 'btn', onclick: chooseServer }, 'Folder on the server')),
     h('p', { class: 'muted', style: 'font-size:12px' }, 'Upload sends the pictures from this device to the server. "Folder on the server" reads a folder that is already on the computer running Jelibox. ' +
       (state.task === 'classification' ? 'Image Classification takes the class of a picture from the folder it is in (cat/a.jpg, train/dog/b.jpg: the YOLO-cls / ImageNet layout).'
-        : 'Pascal VOC, YOLO and COCO are detected by themselves.')),
+        : state.task === 'pose' ? 'Pose reads YOLO pose labels (with the data.yaml that names kpt_shape) and COCO keypoints; a new workspace takes its skeleton from them.'
+          : 'Pascal VOC, YOLO and COCO are detected by themselves.')),
     folderInput, filesInput, status, bar, classBox, videoBox, shrinkBox, splitBox,
     h('label', {}, 'File name prefix'), prefix);
   overlay = dialog(existing ? `Add a dataset to "${existing}"` : 'Add Workspace', body, true);
@@ -492,7 +493,7 @@ function workspacesView() {
   return h('div', { style: 'height:100%' },
     header('WORKSPACES',
       h('button', { class: 'task-chip', style: `--task:${(taskOf(state.task) || {}).color}`, title: 'Choose another task', onclick: () => { location.hash = ''; } }, '◂ ' + taskTitle(state.task)),
-      state.task === 'classification' ? null : h('button', { class: 'btn', onclick: chooseMode }, 'Mode: ' + modeTitle()),
+      state.task === 'classification' || state.task === 'pose' ? null : h('button', { class: 'btn', onclick: chooseMode }, 'Mode: ' + modeTitle()),
       h('button', { class: 'btn', onclick: refresh }, 'Refresh'),
       h('button', { class: 'btn primary', onclick: () => addWorkspace(null) }, '+ Add Workspace'),
       h('button', {

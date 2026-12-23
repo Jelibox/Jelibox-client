@@ -311,7 +311,7 @@ def create_workspace_instance(workspace_name, source_folder, classes=None, progr
 
 def copy_to_task(workspace_name, task, source=None, progress_cb=None):
     """Give a workspace another task (Copy to this task): no picture is copied, only its annotations are converted
-    when that makes sense (detection <-> segmentation), and the source task's classes and Label Assistant settings
+    when that makes sense (detection <-> segmentation, pose -> its boxes), and the source task's classes and Label Assistant settings
     come along. A workspace with no task yet starts from its 2.x classes. Returns {"task", "labels", "classes"}."""
     from .annotation_io import convert_label_text
     has = workspace_config.tasks_of(workspace_name)
@@ -324,14 +324,14 @@ def copy_to_task(workspace_name, task, source=None, progress_cb=None):
     assistant = workspace_config.get_assistant(workspace_name, source) if source else None
     shapes = (tasks.DETECTION, tasks.SEGMENTATION)
     written = 0
-    if source in shapes and task in shapes:
+    if source in shapes + (tasks.POSE,) and task in shapes:                  # a Pose label gives its boxes
         src = tasks.labels_dir(BASE_DIR, source, workspace_name)
         dst = tasks.labels_dir(BASE_DIR, task, workspace_name)
         os.makedirs(dst, exist_ok=True)
         files = [f for f in os.listdir(src) if f.endswith(".txt")] if os.path.isdir(src) else []
         for i, f in enumerate(files):
             with open(os.path.join(src, f), encoding="utf-8") as fh:
-                text = convert_label_text(fh.read(), task)
+                text = convert_label_text(fh.read(), task, source)
             with open(os.path.join(dst, f), "w", encoding="utf-8") as fh:
                 fh.write(text)
             written += 1

@@ -300,11 +300,13 @@ In polygon mode, click to add points, double-click or press `Enter` to finish, a
 
 ## Tasks
 
-After you sign in, Jelibox asks **what you want to annotate**: **Object Detection** (boxes), **Object Segmentation** (outlines), **Image Classification** (one class for the whole picture) and **Pose** (comes in a next version). Everything you see then belongs to that task: the workspaces, the editor, the Label Assistant mode, Train, Export Dataset and Analyze. The colour of the task follows you in the header, and the task button there takes you back to the choice.
+After you sign in, Jelibox asks **what you want to annotate**: **Object Detection** (boxes), **Object Segmentation** (outlines), **Image Classification** (one class for the whole picture) and **Pose** (points on every object, such as the joints of a person). Everything you see then belongs to that task: the workspaces, the editor, the Label Assistant mode, Train, Export Dataset and Analyze. The colour of the task follows you in the header, and the task button there takes you back to the choice.
 
 One workspace can hold several tasks. Its pictures stay in one place and are never copied; every task keeps its own annotations, classes and trained model, so a detection export never mixes with a segmentation one. The workspace list is split in two: on top the workspaces of the task you chose, below the others (other tasks, or not yet in a task). **Copy here** on one of those adds the task to it: no picture is copied, and its annotations come along where that makes sense (outlines become boxes for Object Detection, boxes become 4-point polygons for Object Segmentation). In Object Detection the editor draws boxes only; in Object Segmentation a box you draw is kept as a 4-point polygon.
 
 **Image Classification.** Press `1`-`9` (or click a class) to give the open picture its class: it is saved and the next picture opens; `0` takes the class off. Add Workspace takes the class from the folder a picture is in (`cat/a.jpg`, `train/dog/b.jpg`: the YOLO-cls / ImageNet layout, train / valid / test folders give the split). Export Dataset writes a folder per class or a CSV, Train trains a `-cls` model (yolo11, yolo26, YOLOv8; Ultralytics augments it itself) and shows top-1 / top-5 accuracy, and once one is trained **Infer** and **Auto-annotate** classify pictures with it (or with any `-cls` model you browse to, its classes mapped by name) when it is sure enough. Analyze counts the pictures per class.
+
+**Pose.** Every object is a box with its keypoints. Draw a box and click its points in the order the KEYPOINTS list shows (Shift+click puts a point that is there but hidden, `N` skips one that is not in the picture, `Esc` stops); drag a point to move it, right-click it to make it hidden and again to remove it, and `K` places the missing points of the selected box. **Skeleton** in the editor names the points, the lines drawn between them and the mirror pairs (left / right) a flip swaps; a new Pose task starts with the 17 points of a person (COCO). One skeleton serves every class of the workspace; points can be renamed or added at the end at any time, fewer points only while nothing is saved. Add Workspace reads YOLO pose labels (with the `data.yaml` that gives `kpt_shape`, `flip_idx` and the point names) and COCO keypoints, and a workspace without saved objects takes the dataset's skeleton. Export Dataset writes YOLO pose (`kpt_shape` and `flip_idx` in `data.yml`) or COCO keypoints, and a mirrored augmented copy swaps left and right points. Train trains a `-pose` model (yolo11, yolo26, YOLOv8) and shows the box and the keypoint mAP; **Infer** and **Auto-annotate** then add boxes with their points (or use any `-pose` model with as many points as the skeleton, such as `yolo11n-pose.pt` for people). **Copy here** from Pose to Object Detection keeps the boxes.
 
 **Updating from 2.x.** The first start of 3.0 moves the annotations to the new folders by itself: a workspace with boxes becomes Object Detection, one with polygons Object Segmentation, one with both gets both (nothing is lost). Split tags, Claude's runs and trained models move along. Every object is counted before and after; only when the numbers match are `vocdataset/` and `YOLOdataset/` zipped to `backup/annotations-v2.zip` and deleted, otherwise they are left as they are and the server log says why.
 
@@ -329,8 +331,9 @@ temp/downloads/                           Web version: exports waiting to be dow
 temp/stream/                              Videos uploaded or downloaded for Stream (Clear cache empties it)
 ```
 
-`<task>` is `detection`, `segmentation` or `classification`. A label holds one line per object in YOLO format (detection:
-`class cx cy w h`; segmentation: `class x1 y1 x2 y2 ...`; classification: just `class`, the picture's class number); an empty label is a picture saved with nothing in it
+`<task>` is `detection`, `segmentation`, `pose` or `classification`. A label holds one line per object in YOLO format (detection:
+`class cx cy w h`; segmentation: `class x1 y1 x2 y2 ...`; pose: `class cx cy w h` and `x y v` per keypoint, v 0 missing, 1 hidden, 2 visible;
+classification: just `class`, the picture's class number); an empty label is a picture saved with nothing in it
 (background), no label a picture not annotated yet.
 
 Example workspace with both tasks:

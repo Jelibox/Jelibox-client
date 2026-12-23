@@ -17,7 +17,8 @@ def config(ws):
     ctx = assistant.Ctx(ws)
     cfg = ctx.cfg
     model = ctx.custom_model_file()
-    return {"dataset": ws.instance, "workspace": ws.name, "classes": ctx.classes, "mode": ctx.mode, "provider": ctx.provider,
+    extra = {"skeleton": ws.skeleton()} if ws.task == "pose" else {}
+    return {**extra, "dataset": ws.instance, "workspace": ws.name, "classes": ctx.classes, "mode": ctx.mode, "provider": ctx.provider,
             "confidence": cfg.get("confidence"),
             "own_model": os.path.basename(model) if model else None,
             "custom_model_classes": cfg.get("custom_model", {}).get("class_map"),

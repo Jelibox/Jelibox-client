@@ -1,5 +1,6 @@
 // The annotation editor: the same tools, shortcuts and files as the desktop window, in a browser.
 // Coordinates of boxes and polygons are ALWAYS original picture pixels; only drawing converts to the screen.
+// Pose: a box carries its keypoints as a 6th item, [[x, y, v], ...] in skeleton order (v 0 missing, 1 hidden, 2 visible).
 
 import { h, api, toast, dialog, confirmBox } from './ui.js';
 import { runAssist, inferDialog, settingsDialog } from './assistant.js';
@@ -25,7 +26,9 @@ export function openEditor(root, instance, env) {
     dirty: false, saveState: 'idle', timer: null, busy: false, closed: false, filter: '', gen: 0,
     agent: {},                                  // pictures an AI agent wrote that nobody reviewed yet: name -> run id
     tag: null, tagCounts: null,                 // the picture's split tag (train / valid / test) and the counts of this dataset
+    skeleton: null, placing: null,              // Pose: the workspace's skeleton; placing = {box, k}: the next click puts point k
   };
+  const isPose = env.task === 'pose';
   let saveChain = Promise.resolve(true);
   let frame = 0;
 
@@ -45,7 +48,7 @@ export function openEditor(root, instance, env) {
   const bUndo = hb('Undo', () => undo(), { title: 'Ctrl+Z' });
   const bRedo = hb('Redo', () => redo(), { title: 'Ctrl+Y or Ctrl+Shift+Z' });
   const bMode = hb('Mode', () => toggleMode(), { title: 'Switch between box and polygon (M)' });
-  bMode.hidden = env.task === 'detection' || env.task === 'classification';                 // Object Detection keeps boxes only: polygons are segmentation
+  bMode.hidden = env.task !== 'segmentation';                 // polygons belong to Object Segmentation only
   const bMask = hb('ZeroFill: OFF', () => toggleMask(), { title: 'Black out regions of the picture (written to the file when you leave it)' });
   const bClaude = hb('Claude', () => openChat(ed), { title: 'Ask Claude to annotate or check this dataset (runs the Claude Code that is signed in on the server)' });
   // locked while Claude Code is not installed / not signed in on the server
@@ -85,6 +88,11 @@ export function openEditor(root, instance, env) {
     title: `Tag this picture ${key}. Click it again to take the tag off.` }, label));
   const tagNote = h('div', { class: 'ed-tagnote' });
   const agentBox = h('div', { class: 'ed-agent', hidden: true });
+  const kptList = h('div', { class: 'ed-kpts' });
+  const kptSec = h('div', { hidden: !isPose },
+    h('div', { class: 'ed-sec' }, h('span', {}, 'KEYPOINTS'), h('span', { class: 'spacer' }),
+      h('button', { class: 'btn small', title: 'Names of the points, the lines between them and the mirror pairs', onclick: () => skeletonDialog() }, 'Skeleton')),
+    kptList);
   const left = h('div', { class: 'ed-left' },
     agentBox,
     h('div', { class: 'ed-sec' }, h('span', {}, 'SPLIT TAG')),
@@ -92,7 +100,7 @@ export function openEditor(root, instance, env) {
     h('div', { class: 'ed-sec' }, h('span', {}, 'CLASSES'), h('span', { class: 'spacer' }),
       h('button', { class: 'btn small primary', title: 'Add a class', onclick: () => addClassDialog() }, '+'),
       h('button', { class: 'btn small danger', title: 'Delete the selected class', onclick: () => deleteClassDialog() }, '−')),
-    classList,
+    classList, kptSec,
     h('div', { class: 'ed-sec' }, h('span', {}, 'VISIBILITY'), h('span', { class: 'spacer' }), textBtn),
     visList);
 
@@ -110,7 +118,8 @@ export function openEditor(root, instance, env) {
   const progressLabel = h('span', { class: 'ed-progress' });
   const saveLabel = h('span', { class: 'ed-save' });
   const status = h('div', { class: 'ed-status' }, modeBadge, forceLabel, progressLabel, saveLabel, h('span', { class: 'spacer' }),
-    h('span', { class: 'ed-hints' }, 'A/D: Navigate · B: BBox · M: Mode · E: Repeat · R: Remove · S: Change class · Del: Remove img · Esc: Exit'));
+    h('span', { class: 'ed-hints' }, isPose ? 'A/D: Navigate · K: Place points · N: Skip point · Right-click point: hidden / remove · E: Repeat · R: Remove · S: Change class · Esc: Exit'
+      : 'A/D: Navigate · B: BBox · M: Mode · E: Repeat · R: Remove · S: Change class · Del: Remove img · Esc: Exit'));
 
   root.append(h('div', { class: 'ed' }, header, h('div', { class: 'ed-body' }, left, stage, right), status));
 
@@ -124,7 +133,7 @@ export function openEditor(root, instance, env) {
 
   function say(text) { toast(text); }
 
-  function clearSelection() { S.selBox = null; S.selBoxes = new Set(); S.selPoly = null; S.selPt = null; }
+  function clearSelection() { S.selBox = null; S.selBoxes = new Set(); S.selPoly = null; S.selPt = null; S.placing = null; }
   function hasSelection() { return S.selBox !== null || S.selBoxes.size > 0 || S.selPoly !== null; }
 
   // ================================================================== history and saving
@@ -464,6 +473,8 @@ export function openEditor(root, instance, env) {
       }
     });
 
+    if (isPose) S.bboxes.forEach((b, i) => { if (!S.hidden.has(b[4]) && b[5]) drawKeypoints(b, i); });
+
     if (S.preview.length) drawPreview(S.preview, S.mode === 'polygon' && !S.maskMode ? colorOf(S.curClass) : '#ff6464');
     if (S.maskPts.length) drawPreview(S.maskPts, '#ff6464');
 
@@ -481,6 +492,31 @@ export function openEditor(root, instance, env) {
     if (S.force) { ctx.lineWidth = 3; ctx.strokeStyle = '#c83c3c'; ctx.strokeRect(v.ox + 3, v.oy + 3, S.w * v.scale - 6, S.h * v.scale - 6); }
 
     if (S.mouse && !(S.drag && S.drag.type === 'pan') && (S.maskMode || S.mode === 'bbox' || S.preview.length)) crosshair(S.mouse);
+  }
+
+  // the skeleton's lines between points that are there, then the points: filled = visible, hollow = hidden
+  function drawKeypoints(b, i) {
+    const color = colorOf(b[4]), pts = b[5], names = S.skeleton ? S.skeleton.keypoints : [];
+    ctx.lineWidth = 2; ctx.strokeStyle = color;
+    for (const [a, c] of (S.skeleton ? S.skeleton.edges : [])) {
+      if (!pts[a] || !pts[c] || !pts[a][2] || !pts[c][2]) continue;
+      const [x1, y1] = toScreen(pts[a][0], pts[a][1]), [x2, y2] = toScreen(pts[c][0], pts[c][1]);
+      ctx.setLineDash(pts[a][2] === 1 || pts[c][2] === 1 ? [4, 3] : []);
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    pts.forEach((pt, k) => {
+      const next = S.placing && S.placing.box === i && S.placing.k === k;
+      if (!pt[2]) return;
+      const [x, y] = toScreen(pt[0], pt[1]);
+      ctx.beginPath(); ctx.arc(x, y, next ? 6 : 4.5, 0, 7);
+      ctx.fillStyle = pt[2] === 2 ? color : '#fff'; ctx.fill();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = pt[2] === 2 ? '#fff' : color; ctx.stroke();
+      if (S.showText && i === S.selBox && names[k]) {
+        ctx.font = '11px "Segoe UI", sans-serif'; ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 3;
+        ctx.strokeText(names[k], x + 7, y - 6); ctx.fillText(names[k], x + 7, y - 6);
+      }
+    });
   }
 
   function path(points) {
@@ -564,6 +600,51 @@ export function openEditor(root, instance, env) {
     return c;
   }
 
+  function keypointAt(p) {
+    for (let i = S.bboxes.length - 1; i >= 0; i--) {
+      const b = S.bboxes[i];
+      if (S.hidden.has(b[4]) || !b[5]) continue;
+      for (let k = 0; k < b[5].length; k++) if (b[5][k][2] && dist(p.sx, p.sy, b[5][k]) <= 8) return [i, k];
+    }
+    return null;
+  }
+  const emptyPoints = () => (S.skeleton ? S.skeleton.keypoints : []).map(() => [0, 0, 0]);
+  // the next point to put after k: the first missing one further on (skipped points stay missing)
+  function nextMissing(i, from) {
+    const pts = (S.bboxes[i] || [])[5] || [];
+    for (let k = from; k < pts.length; k++) if (!pts[k][2]) return k;
+    return null;
+  }
+  function startPlacing(i, k = null) {
+    const at = k === null ? nextMissing(i, 0) : k;
+    S.placing = at === null ? null : { box: i, k: at };
+    S.selBox = i; S.selBoxes = new Set();
+    if (k === null && at === null) say('Every point of this box is placed. Drag a point to move it, right-click it to hide or remove it.');
+    updatePanels(); redraw();
+  }
+  function advancePlacing() {
+    const pl = S.placing;
+    if (!pl) return;
+    const k = nextMissing(pl.box, pl.k + 1);
+    S.placing = k === null ? null : { box: pl.box, k };
+  }
+  function poseDown(e, p) {
+    const hit = keypointAt(p);
+    if (hit) {
+      if (S.selBox !== hit[0]) S.placing = null;
+      S.selBox = hit[0]; S.selBoxes = new Set();
+      S.drag = { type: 'kpt', box: hit[0], k: hit[1], pushed: false }; updatePanels(); redraw(); return true;
+    }
+    const pl = S.placing;                                   // placing: every click is the next point (Esc first to resize the box)
+    if (pl && S.bboxes[pl.box]) {
+      const q = inside(p);
+      pushUndo(); S.selBox = pl.box;
+      S.bboxes[pl.box][5][pl.k] = [Math.round(q.x * 100) / 100, Math.round(q.y * 100) / 100, e.shiftKey ? 1 : 2];
+      advancePlacing(); touch(); return true;
+    }
+    return false;
+  }
+
   function onDown(e) {
     if (!S.img || S.busy) return;
     canvas.focus();
@@ -579,6 +660,7 @@ export function openEditor(root, instance, env) {
     if (S.maskMode) { addPoint(S.maskPts, p, finishMask); return; }
     if (env.task === 'classification') return;                                     // one class for the whole picture: nothing to draw
     if (S.mode === 'polygon') { polygonDown(p); return; }
+    if (isPose && poseDown(e, p)) return;
 
     // box mode
     if (e.shiftKey) { S.selBox = null; S.selBoxes = new Set(); S.drag = { type: 'select', start: inside(p), now: inside(p) }; redraw(); return; }
@@ -603,6 +685,12 @@ export function openEditor(root, instance, env) {
     const q = inside(p);
     if (d.type === 'pan') { S.view.ox = d.ox + p.sx - d.sx; S.view.oy = d.oy + p.sy - d.sy; S.fitted = false; redraw(); return; }
     if (d.type === 'draw' || d.type === 'select') { d.now = q; redraw(); return; }
+    if (d.type === 'kpt') {
+      if (!d.pushed) { pushUndo(); d.pushed = true; }
+      const pt = S.bboxes[d.box][5][d.k];
+      S.bboxes[d.box][5][d.k] = [q.x, q.y, pt[2] || 2];
+      S.dirty = true; redraw(); return;
+    }
     if (d.type === 'move' && S.selBox !== null) {
       const b = S.bboxes[S.selBox];
       let dx = q.x - d.last.x, dy = q.y - d.last.y;
@@ -610,6 +698,7 @@ export function openEditor(root, instance, env) {
       if (dx || dy) {
         if (!d.pushed) { pushUndo(); d.pushed = true; }
         b[0] += dx; b[2] += dx; b[1] += dy; b[3] += dy; d.last = { x: d.last.x + dx, y: d.last.y + dy };
+        if (b[5]) for (const pt of b[5]) if (pt[2]) { pt[0] = clamp(pt[0] + dx, 0, S.w); pt[1] = clamp(pt[1] + dy, 0, S.h); }
         S.dirty = true; redraw();
       }
       return;
@@ -642,7 +731,8 @@ export function openEditor(root, instance, env) {
       x1 = clamp(x1, 0, S.w - 2); y1 = clamp(y1, 0, S.h - 2);
       x2 = Math.max(x1 + 2, Math.min(x2, S.w)); y2 = Math.max(y1 + 2, Math.min(y2, S.h));
       if (x2 - x1 >= MIN_BOX && y2 - y1 >= MIN_BOX && S.curClass) {
-        pushUndo(); S.bboxes.push([x1, y1, x2, y2, S.curClass]); clearSelection(); d.created = true;
+        pushUndo(); S.bboxes.push(isPose ? [x1, y1, x2, y2, S.curClass, emptyPoints()] : [x1, y1, x2, y2, S.curClass]); clearSelection(); d.created = true;
+        if (isPose) { S.selBox = S.bboxes.length - 1; startPlacing(S.selBox); }   // a new box: click its points in order
       }
       S.force = false;                                      // "Force" is for one box, like the desktop
     } else if (d.type === 'select') {
@@ -676,6 +766,16 @@ export function openEditor(root, instance, env) {
 
   function rightClick(p) {
     if (S.maskMode) { S.maskPts = []; redraw(); return; }
+    if (isPose) {                                           // a point: visible -> hidden -> removed
+      const hit = keypointAt(p);
+      if (hit) {
+        pushUndo();
+        const pt = S.bboxes[hit[0]][5][hit[1]];
+        S.bboxes[hit[0]][5][hit[1]] = pt[2] === 2 ? [pt[0], pt[1], 1] : [0, 0, 0];
+        touch();
+      }
+      return;
+    }
     if (S.mode !== 'polygon') return;
     const hit = polygonVertexAt(p);
     if (hit) {
@@ -867,9 +967,11 @@ export function openEditor(root, instance, env) {
     if (on) on.scrollIntoView({ block: 'nearest' });
   }
   function updateStatus() {
+    const pl = S.placing, names = S.skeleton ? S.skeleton.keypoints : [];
     modeBadge.textContent = S.maskMode ? '⬛ ZEROFILL' : env.task === 'classification' ? '▣ CLASS: 1-9 GIVE IT, 0 TAKES IT OFF'
-      : S.mode === 'polygon' ? '◆ POLYGON MODE' : '▭ BBOX MODE';
-    modeBadge.className = 'ed-badge' + (S.mode === 'polygon' || S.maskMode ? ' amber' : '');
+      : pl ? `● CLICK ${names[pl.k] || pl.k + 1} (${pl.k + 1}/${names.length}) · SHIFT+CLICK: HIDDEN · N: SKIP · ESC: STOP`
+        : isPose ? '▭ BOX + KEYPOINTS' : S.mode === 'polygon' ? '◆ POLYGON MODE' : '▭ BBOX MODE';
+    modeBadge.className = 'ed-badge' + (S.mode === 'polygon' || S.maskMode || pl ? ' amber' : '');
     forceLabel.textContent = S.force ? 'Force: ON' : 'Force: OFF';
     forceLabel.className = 'ed-force' + (S.force ? ' on' : '');
     const n = S.annotated.size, total = S.images.length;
@@ -890,6 +992,10 @@ export function openEditor(root, instance, env) {
       ` SPLIT  ${S.tag || 'no tag'}`, ` CLASS  ${(env.task === 'classification' ? S.label : S.curClass) || '-'}  (${S.classes.length} in all)`, ' ANNOTATIONS',
       ` Total:    ${S.bboxes.length + S.polygons.length}`, `    BBoxes:  ${S.bboxes.length}`, `    Polygon: ${S.polygons.length}`,
       ` Visible:  ${visible}` + (hidden ? `   Hidden: ${hidden}` : ''), ` Mode:     ${S.mode.toUpperCase()}`];
+    if (isPose) {
+      const placed = S.bboxes.reduce((n, b) => n + (b[5] || []).filter((pt) => pt[2]).length, 0);
+      lines.push(` Keypoints: ${placed} placed (${(S.skeleton || { keypoints: [] }).keypoints.length} per box)`);
+    }
     // the size of every object in this picture, in original pixels (a polygon through its bounding box)
     const sizes = [];
     for (const b of S.bboxes) sizes.push([b[4], Math.abs(b[2] - b[0]), Math.abs(b[3] - b[1]), S.hidden.has(b[4])]);
@@ -912,8 +1018,61 @@ export function openEditor(root, instance, env) {
     for (const p of S.polygons) counts[p[1]] = (counts[p[1]] || 0) + 1;
     if (S.label) counts[S.label] = 1;
     if (env.task === 'classification') renderClasses();          // the picture's class is the highlighted one
+    if (isPose) renderKeypoints();
     visList.querySelectorAll('[data-count]').forEach((el) => { el.textContent = counts[el.dataset.count] || 0; });
     updateStatus(); updateInfo();
+  }
+
+  // Pose: the points of the selected box; a click on a name puts that point next
+  function renderKeypoints() {
+    const names = S.skeleton ? S.skeleton.keypoints : [], b = S.selBox !== null ? S.bboxes[S.selBox] : null;
+    if (!b) { kptList.replaceChildren(h('div', { class: 'ed-tagnote' }, 'Draw a box, then click its points in order. Select a box to see its points.')); return; }
+    kptList.replaceChildren(...names.map((name, k) => {
+      const v = (b[5] && b[5][k] || [0, 0, 0])[2], next = S.placing && S.placing.box === S.selBox && S.placing.k === k;
+      return h('div', { class: 'ed-kpt' + (next ? ' on' : ''), title: 'Click to put this point next', onclick: () => startPlacing(S.selBox, k) },
+        h('span', { class: 'ed-kpt-v' }, v === 2 ? '●' : v === 1 ? '○' : '·'), h('span', {}, `${k + 1}. ${name}`));
+    }));
+  }
+
+  // Pose: names of the points, lines and mirror pairs of the workspace (one skeleton for every class)
+  async function skeletonDialog() {
+    let form;
+    try { form = (await api(`ws/${enc(S.instance)}/skeleton`)).form; } catch (err) { say(err.message); return; }
+    const area = (value, rows) => h('textarea', { rows, spellcheck: 'false', style: 'width:100%;font-family:monospace' }, value);
+    const names = area(form.keypoints, 8), edges = area(form.edges, 6), mirror = area(form.mirror, 4);
+    const error = h('div', { class: 'error', hidden: true });
+    const body = h('div', { class: 'sk-form' },
+      h('p', { class: 'muted' }, 'One skeleton for every class of this workspace. Points can be renamed or added at the end at any time; ' +
+        'fewer points only while no object is saved.'),
+      h('label', {}, 'Keypoints, in order (one name per line, no spaces)'), names,
+      h('label', {}, 'Lines drawn between points (one "a - b" per line)'), edges,
+      h('label', {}, 'Mirror pairs: what a left-right flip swaps (one "left - right" per line)'), mirror, error);
+    const overlay = dialog('Skeleton', body);
+    const coco = () => {
+      names.value = 'nose\nleft_eye\nright_eye\nleft_ear\nright_ear\nleft_shoulder\nright_shoulder\nleft_elbow\nright_elbow\nleft_wrist\nright_wrist\nleft_hip\nright_hip\nleft_knee\nright_knee\nleft_ankle\nright_ankle';
+      edges.value = ['left_ankle - left_knee', 'left_knee - left_hip', 'right_ankle - right_knee', 'right_knee - right_hip', 'left_hip - right_hip',
+        'left_shoulder - left_hip', 'right_shoulder - right_hip', 'left_shoulder - right_shoulder', 'left_shoulder - left_elbow', 'right_shoulder - right_elbow',
+        'left_elbow - left_wrist', 'right_elbow - right_wrist', 'left_eye - right_eye', 'nose - left_eye', 'nose - right_eye', 'left_eye - left_ear',
+        'right_eye - right_ear', 'left_ear - left_shoulder', 'right_ear - right_shoulder'].join('\n');
+      mirror.value = ['left_eye - right_eye', 'left_ear - right_ear', 'left_shoulder - right_shoulder', 'left_elbow - right_elbow',
+        'left_wrist - right_wrist', 'left_hip - right_hip', 'left_knee - right_knee', 'left_ankle - right_ankle'].join('\n');
+    };
+    const submit = async () => {
+      try {
+        if (!(await saveNow())) return;
+        const res = await api(`ws/${enc(S.instance)}/skeleton`, 'PUT', { keypoints: names.value, edges: edges.value, mirror: mirror.value });
+        S.skeleton = res.skeleton;
+        const k = S.skeleton.keypoints.length;
+        for (const b of S.bboxes) b[5] = ((b[5] || []).concat(emptyPoints())).slice(0, k);
+        S.placing = null;
+        overlay.remove(); updatePanels(); redraw(); say('Skeleton saved.');
+      } catch (err) { error.textContent = err.message; error.hidden = false; }
+    };
+    body.append(h('div', { class: 'row' },
+      h('button', { class: 'btn', title: 'The 17 points of a person, as in the COCO dataset and the Ultralytics pose models', onclick: coco }, 'COCO person template'),
+      h('span', { class: 'spacer' }),
+      h('button', { class: 'btn', onclick: () => overlay.remove() }, 'Cancel'),
+      h('button', { class: 'btn primary', onclick: submit }, 'Save')));
   }
 
   // ================================================================== keyboard
@@ -931,6 +1090,8 @@ export function openEditor(root, instance, env) {
     else if (low === 's') changeClassSelected();
     else if (low === 'e') repeat();
     else if (low === 'b') toggleForce();
+    else if (low === 'k' && isPose) { if (S.selBox !== null) startPlacing(S.selBox); else say('Select a box first (click it).'); }
+    else if (low === 'n' && isPose && S.placing) { advancePlacing(); updatePanels(); redraw(); }
     else if (low === 'm') toggleMode();
     else if (low === 'f') fit();
     else if (low === 'g') runAssist(ed);
@@ -943,6 +1104,7 @@ export function openEditor(root, instance, env) {
   }
   function escape() {
     if (S.maskMode) { if (S.maskPts.length) { S.maskPts = []; redraw(); } else toggleMask(); return; }
+    if (S.placing) { S.placing = null; updatePanels(); redraw(); return; }
     if (S.preview.length) { S.preview = []; redraw(); return; }
     leave();
   }
@@ -1018,6 +1180,7 @@ export function openEditor(root, instance, env) {
     try {
       const info0 = await api(`ws/${enc(instance)}`);
       S.images = info0.images; S.annotated = new Set(info0.annotated); S.classes = info0.classes; S.tagCounts = info0.tag_counts || null;
+      S.skeleton = info0.skeleton || null;
       S.curClass = S.classes.length ? S.classes[0].name : null;
       if (!S.images.length) { say('This dataset has no pictures.'); env.home(); return; }
       renderClasses(); renderClassFilter(); renderVisibility(); resize();

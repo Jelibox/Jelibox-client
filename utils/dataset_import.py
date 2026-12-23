@@ -32,7 +32,7 @@ import shutil
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 
-from . import model_bundle, process_guard, split_tags, tasks, workspace_config
+from . import model_bundle, process_guard, skeleton, split_tags, tasks, workspace_config
 from .workspace_manager import (
     DATASETS_ROOT, CONFIGS_ROOT, BASE_DIR, IMAGE_EXTENSIONS,
     next_instance_name, existing_classes_for_workspace, list_workspaces,
@@ -188,7 +188,8 @@ def estimate_shrunk_bytes(paths, shrink, sample=24):
 
 def _scale_objects(boxes, polygons, sx, sy):
     """The boxes ([x1, y1, x2, y2, class]) and polygons ([points, class]) of a picture that was made smaller."""
-    return ([[b[0] * sx, b[1] * sy, b[2] * sx, b[3] * sy, *b[4:]] for b in boxes],
+    return ([[b[0] * sx, b[1] * sy, b[2] * sx, b[3] * sy, b[4]]
+             + ([[[p[0] * sx, p[1] * sy, p[2]] for p in b[5]]] if len(b) > 5 else []) for b in boxes],
             [[[(x * sx, y * sy) for x, y in p[0]], *p[1:]] for p in polygons])
 
 
@@ -455,7 +456,7 @@ def scan_classes(scan, fmt, progress=None):
     elif fmt == "coco":
         for file_name, entry in _load_coco_files(scan["coco"]).items():
             if os.path.splitext(file_name)[0] in scan["images"]:
-                for _bbox, _polygon, cls in entry["objects"]:
+                for _bbox, _polygon, cls, _kpts in entry["objects"]:
                     counts[cls] = counts.get(cls, 0) + 1
     return counts
 
@@ -662,8 +663,11 @@ def _import_voc_annotations(scan, task, labels_dir, class_order, rename_map, pro
 # ============================================================
 
 def _import_yolo_annotations(scan, task, labels_dir, class_order, rename_map, progress_cb, done, total,
-                             locked=False, skipped=None, scales=None):
+                             locked=False, skipped=None, scales=None, pose=None):
     scales = scales or {}
+    kpts, dims = (pose["k"], pose["dims"]) if pose else (0, 3)
+    path = scan.get("yolo_classes_file") or ""
+    box_only = not pose and path.lower().endswith((".yaml", ".yml")) and bool(_yaml_data(path).get("kpt_shape"))
     yolo_class_names = _parse_yolo_class_names(scan["yolo_classes_file"])
     if skipped is None:
         skipped = {}
@@ -724,8 +728,17 @@ def _import_yolo_annotations(scan, task, labels_dir, class_order, rename_map, pr
                 left_out[cls] = left_out.get(cls, 0) + 1
                 continue
 
-            if len(nums) == 4:
-                cx, cy, bw, bh = nums
+            if pose and len(nums) >= 4:                # class cx cy w h  x y [v] ...
+                cx, cy, bw, bh = nums[:4]
+                rest = nums[4:]
+                points = []
+                for i in range(0, len(rest) - dims + 1, dims):
+                    x, y = rest[i], rest[i + 1]
+                    v = int(rest[i + 2]) if dims == 3 else (2 if x or y else 0)
+                    points.append([x * w, y * h, v] if v in (1, 2) else [0, 0, 0])
+                boxes.append([(cx - bw / 2) * w, (cy - bh / 2) * h, (cx + bw / 2) * w, (cy + bh / 2) * h, cls, points])
+            elif len(nums) == 4 or (box_only and len(nums) > 4):   # a pose dataset into another task: its boxes
+                cx, cy, bw, bh = nums[:4]
                 abs_w, abs_h = bw * w, bh * h
                 abs_cx, abs_cy = cx * w, cy * h
                 x1, y1 = abs_cx - abs_w / 2, abs_cy - abs_h / 2
@@ -737,7 +750,7 @@ def _import_yolo_annotations(scan, task, labels_dir, class_order, rename_map, pr
         new_base = rename_map.get(base, base)
         # written again (not copied): the file's class numbers follow the SOURCE dataset's order,
         # the workspace's own class list decides here
-        write_label(labels_dir, new_base + os.path.splitext(img_path)[1], task, w, h, boxes, polygons, class_order)
+        write_label(labels_dir, new_base + os.path.splitext(img_path)[1], task, w, h, boxes, polygons, class_order, kpts)
         return "ok", left_out
 
     annotated = 0
@@ -757,7 +770,8 @@ def _import_yolo_annotations(scan, task, labels_dir, class_order, rename_map, pr
 
 def _load_coco_files(paths):
     """Merge one or more COCO JSON files into a single
-    {image_file_name: {'width', 'height', 'objects': [(bbox_or_None, polygon_or_None, class_name), ...]}}"""
+    {image_file_name: {'width', 'height', 'objects': [(bbox_or_None, polygon_or_None, class_name, keypoints_or_None), ...]}}
+    keypoints = [[x, y, v], ...] of a COCO keypoints annotation (its box is kept, not its outline)."""
     merged = {}
     for path in paths:
         try:
@@ -793,20 +807,27 @@ def _load_coco_files(paths):
             # RLE segmentation (dict with 'counts') isn't supported - falls
             # back to the bbox below instead of being dropped entirely.
 
+            flat = ann.get("keypoints")
+            kpts = None
+            if isinstance(flat, list) and len(flat) >= 3:
+                kpts = [[flat[i], flat[i + 1], int(flat[i + 2])] if int(flat[i + 2]) in (1, 2) else [0, 0, 0]
+                        for i in range(0, len(flat) - 2, 3)]
+                polygon = None
             bbox = None
             if polygon is None and "bbox" in ann:
                 x, y, bw, bh = ann["bbox"]
                 bbox = (x, y, x + bw, y + bh)
 
             if bbox is not None or polygon is not None:
-                entry["objects"].append((bbox, polygon, cls))
+                entry["objects"].append((bbox, polygon, cls, kpts))
 
     return merged
 
 
 def _import_coco_annotations(scan, task, labels_dir, class_order, rename_map, progress_cb, done, total,
-                             locked=False, skipped=None, scales=None):
+                             locked=False, skipped=None, scales=None, pose=None):
     scales = scales or {}
+    kpts = pose["k"] if pose else 0
     coco_data = _load_coco_files(scan["coco"])
 
     # Match COCO's file_name entries to the images we actually found, by
@@ -819,7 +840,7 @@ def _import_coco_annotations(scan, task, labels_dir, class_order, rename_map, pr
 
     class_set = set(class_order)
     for entry in by_basename.values():
-        for _bbox, _polygon, cls in entry["objects"]:
+        for _bbox, _polygon, cls, _kpts in entry["objects"]:
             if cls not in class_set and not locked:
                 class_set.add(cls)
                 class_order.append(cls)
@@ -838,20 +859,20 @@ def _import_coco_annotations(scan, task, labels_dir, class_order, rename_map, pr
             w, h = size
 
         boxes, polygons = [], []
-        for bbox, polygon, cls in entry["objects"]:
+        for bbox, polygon, cls, points in entry["objects"]:
             if locked and cls not in class_set:
                 skipped[cls] = skipped.get(cls, 0) + 1
                 continue
             if polygon is not None:
                 polygons.append([polygon, cls])
             elif bbox is not None:
-                boxes.append([bbox[0], bbox[1], bbox[2], bbox[3], cls])
+                boxes.append([bbox[0], bbox[1], bbox[2], bbox[3], cls] + ([points or []] if pose else []))
         if base in scales:                           # made smaller: the pixels move with the picture
             sx, sy, w, h = scales[base]
             boxes, polygons = _scale_objects(boxes, polygons, sx, sy)
 
         new_base = rename_map.get(base, base)
-        write_label(labels_dir, new_base + os.path.splitext(img_path)[1], task, w, h, boxes, polygons, class_order)
+        write_label(labels_dir, new_base + os.path.splitext(img_path)[1], task, w, h, boxes, polygons, class_order, kpts)
         annotated += 1
 
         done += 1
@@ -875,6 +896,67 @@ def _drop_unknown(boxes, polygons, fixed, skipped):
         else:
             skipped[p[1]] = skipped.get(p[1], 0) + 1
     return keep_boxes, keep_polygons
+
+
+# ============================================================
+#  Pose: the keypoints of the dataset and the workspace's skeleton
+# ============================================================
+
+def _yaml_data(path):
+    try:
+        import yaml
+        with open(path, encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def pose_source(scan, fmt):
+    """{"k", "dims", "skeleton"} of a YOLO pose / COCO keypoints dataset (kpt_shape, flip_idx and kpt_names from its
+    data.yaml; the keypoint names and lines of a COCO category), or None when it has no keypoints."""
+    if fmt == "yolo":
+        path = scan.get("yolo_classes_file")
+        data = _yaml_data(path) if path and path.lower().endswith((".yaml", ".yml")) else {}
+        shape = data.get("kpt_shape")
+        if isinstance(shape, list) and len(shape) == 2 and shape[1] in (2, 3) and int(shape[0]) > 0:
+            k, dims = int(shape[0]), int(shape[1])
+        else:                                                 # no data.yaml: read the shape from the first long line
+            k = dims = 0
+            for path in list(scan["yolo"].values())[:50]:
+                lengths = [len(nums) for _idx, nums in _yolo_rows(path) if len(nums) > 4]
+                if lengths:
+                    n = lengths[0] - 4
+                    k, dims = (n // 3, 3) if n % 3 == 0 else (n // 2, 2) if n % 2 == 0 else (0, 0)
+                    break
+            if not k:
+                return None
+        names = data.get("kpt_names")
+        if isinstance(names, dict):
+            names = [names[key] for key in sorted(names, key=lambda key: int(key))]
+        flip = data.get("flip_idx") if isinstance(data.get("flip_idx"), list) else None
+        return {"k": k, "dims": dims, "skeleton": skeleton.from_dataset(k, names, None, flip)}
+    if fmt == "coco":
+        for path in scan["coco"]:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    categories = json.load(f).get("categories") or []
+            except (OSError, ValueError, AttributeError):
+                continue
+            for c in categories:
+                names = c.get("keypoints") if isinstance(c, dict) else None
+                if isinstance(names, list) and names:
+                    edges = [[a - 1, b - 1] for a, b in (c.get("skeleton") or []) if isinstance(a, int) and isinstance(b, int)]
+                    return {"k": len(names), "dims": 3, "skeleton": skeleton.from_dataset(len(names), names, edges)}
+    return None
+
+
+def _has_objects(labels_dir):
+    try:
+        with os.scandir(labels_dir) as entries:
+            return any(e.name.endswith(".txt") and e.stat().st_size > 0 for e in entries)
+    except OSError:
+        return False
 
 
 # ============================================================
@@ -952,6 +1034,17 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
     # Image Classification takes the class from the folders; box files in the folder are not read
     fmt = None if task == tasks.CLASSIFICATION else detect_dataset_format(scan)  # raises on conflicting formats
     rename_map = build_rename_map(scan["images"].keys(), prefix)
+    pose, new_skeleton = None, None
+    if task == tasks.POSE:                                    # the points per object: the workspace's skeleton decides
+        current = workspace_config.get_skeleton(workspace_name)
+        found = pose_source(scan, fmt)
+        if found and _has_objects(tasks.labels_dir(BASE_DIR, task, workspace_name)):
+            if found["k"] != len(current["keypoints"]):
+                raise ValueError(f"The dataset has {found['k']} keypoints per object, the skeleton of {workspace_name} has "
+                                 f"{len(current['keypoints'])}. Import it into a new workspace.")
+        elif found:
+            new_skeleton = found["skeleton"]                  # a workspace without saved objects takes the dataset's
+        pose = {"k": len((new_skeleton or current)["keypoints"]), "dims": found["dims"] if found else 3}
 
     check_room_for_pictures(scan["images"].values(), DATASETS_ROOT, shrink)       # before an empty instance folder is made
 
@@ -1037,13 +1130,15 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
             scan, task, labels_dir, class_order, rename_map, progress_cb, done, total, locked, skipped, scales)
     elif fmt == "yolo":
         class_order, annotated, done = _import_yolo_annotations(
-            scan, task, labels_dir, class_order, rename_map, progress_cb, done, total, locked, skipped, scales)
+            scan, task, labels_dir, class_order, rename_map, progress_cb, done, total, locked, skipped, scales, pose)
     elif fmt == "coco":
         class_order, annotated, done = _import_coco_annotations(
-            scan, task, labels_dir, class_order, rename_map, progress_cb, done, total, locked, skipped, scales)
+            scan, task, labels_dir, class_order, rename_map, progress_cb, done, total, locked, skipped, scales, pose)
 
     if not locked:                                            # also gives the workspace the task when it is new
         workspace_config.set_classes(workspace_name, class_order, task)
+    if new_skeleton:
+        workspace_config.set_skeleton(workspace_name, new_skeleton)
 
     brought = {rename_map.get(b, b): t for b, t in split_tags_of(scan).items()}
     store = split_tags.Tags(split_tags.path_for(BASE_DIR, workspace_name))

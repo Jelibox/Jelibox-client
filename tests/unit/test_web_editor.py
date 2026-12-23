@@ -122,7 +122,8 @@ class SaveTests(EditorBase):
         res = self.client.get(self.base, headers={"X-Jelibox-Task": "segmentation"})
         self.assertEqual(res.status_code, 400)
         self.assertIn("Copy it to this task", res.json()["error"])
-        self.assertIn("not available", self.client.get(self.base, headers={"X-Jelibox-Task": "pose"}).json()["error"])
+        self.assertIn("Copy it to this task", self.client.get(self.base, headers={"X-Jelibox-Task": "pose"}).json()["error"])
+        self.assertIn("Unknown task", self.client.get(self.base, headers={"X-Jelibox-Task": "depth"}).json()["error"])
 
     def test_boxes_only_make_detection_lines(self):
         self.save("a.png", bboxes=[[0, 0, 160, 120, "cat"]])
@@ -272,7 +273,7 @@ class TaskTests(EditorBase):
     def test_the_tasks_and_the_workspaces_that_have_them_are_listed(self):
         tasks = self.client.get("/api/tasks").json()["tasks"]
         self.assertEqual([(t["id"], t["ready"]) for t in tasks],
-                         [("detection", True), ("segmentation", True), ("pose", False), ("classification", True)])
+                         [("detection", True), ("segmentation", True), ("pose", True), ("classification", True)])
         rows = self.client.get("/api/workspaces").json()["workspaces"]
         self.assertEqual([(r["name"], r["tasks"]) for r in rows], [("pets", ["detection"])])
 
@@ -285,7 +286,8 @@ class TaskTests(EditorBase):
         data = self.client.get(f"{self.base}/annotations/a.png", headers=seg).json()
         self.assertEqual(data["polygons"], [[[[32, 24], [160, 24], [160, 120], [32, 120]], "dog"]])
         self.assertEqual(self.client.post("/api/workspaces/pets/tasks", json={"task": "segmentation"}, headers=H).status_code, 400)
-        self.assertEqual(self.client.post("/api/workspaces/pets/tasks", json={"task": "pose"}, headers=H).status_code, 400)
+        pose = self.client.post("/api/workspaces/pets/tasks", json={"task": "pose"}, headers=H)
+        self.assertEqual((pose.status_code, pose.json()["labels"]), (200, 0), "boxes alone are no pose: it starts empty")
         self.assertEqual(self.client.post("/api/workspaces/ghost/tasks", json={"task": "segmentation"}, headers=H).status_code, 400)
 
     def test_every_task_has_its_own_label_assistant_mode(self):

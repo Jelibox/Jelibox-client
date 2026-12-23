@@ -14,6 +14,8 @@ import os
 import re
 import threading
 
+from . import tasks
+
 IMAGE_EXTS = ('.jpg', '.jpeg', '.png', '.bmp', '.webp')
 MIN_LABELLED = 10
 
@@ -63,12 +65,15 @@ def read_label_rows(path):
             lines = f.read().splitlines()
     except OSError:
         return rows
+    pose = tasks.is_pose_label(path)                     # a Pose row is a box followed by its keypoints
     for line in lines:
         parts = line.split()
         try:
             cls, vals = int(float(parts[0])), [float(v) for v in parts[1:]]
         except (ValueError, IndexError):
             continue
+        if pose:
+            vals = vals[:4]
         if len(vals) == 4:
             cx, cy, w, h = vals
         elif len(vals) >= 6 and len(vals) % 2 == 0:

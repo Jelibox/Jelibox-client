@@ -90,6 +90,8 @@ class Ctx:
         self.provider = assistant_modes.provider_for(self.mode, self.cfg["provider"])
         if ws.task == "classification":                  # one mode only: a classification model (own or browsed)
             self.mode, self.provider = "classify", wcfg.PROVIDER_CUSTOM
+        elif ws.task == "pose":                          # one mode only: a pose model (own or browsed)
+            self.mode, self.provider = "pose", wcfg.PROVIDER_CUSTOM
         self.classes = ws.classes.get_classes()
         self.own_model = os.path.join(ws.models, "modelAssistant.pt")
 
@@ -159,10 +161,26 @@ def needs_download(ctx):
 _world_cache = {}              # (weights name, prompts) -> loaded YOLO-World model: one is kept in memory
 
 
+KPT_CONF = 0.5                 # a predicted keypoint less sure than this is left missing
+
+
 def collect(results, class_name_for):
-    """Ultralytics results -> ([{'rect', 'conf', 'cls', 'poly'?}], is_polygon)."""
+    """Ultralytics results -> ([{'rect', 'conf', 'cls', 'poly'? 'kpts'?}], is_polygon). A pose model's boxes get their
+    keypoints as 'kpts' = [[x, y, v], ...] (v 2 when the model is sure of the point, else a missing [0, 0, 0])."""
     preds, is_polygon = [], False
     for r in results:
+        points = getattr(r, "keypoints", None)
+        if points is not None and getattr(r, "boxes", None) is not None:
+            data = points.data.tolist()
+            for i, box in enumerate(r.boxes):
+                cls = class_name_for(int(box.cls[0].item()))
+                if cls is None:
+                    continue
+                kpts = [[round(p[0], 2), round(p[1], 2), 2] if (len(p) < 3 or p[2] >= KPT_CONF) and (p[0] or p[1])
+                        else [0, 0, 0] for p in data[i]]
+                preds.append({"rect": tuple(int(round(v)) for v in box.xyxy[0].tolist()),
+                              "conf": float(box.conf[0].item()), "cls": cls, "kpts": kpts})
+            continue
         if getattr(r, "masks", None) is not None:
             is_polygon = True
             for i, poly in enumerate(r.masks.xy):
@@ -269,6 +287,8 @@ def build_predictor(ctx, status=None, conf=None, exclude=None, polygon=False):
             raise AssistantError(f"The custom model was not found:\n{chosen['path']}" if chosen["path"]
                                  else "Your trained model was not found in this workspace.")
         model = YOLO(file)
+        if ctx.mode == "pose":
+            _check_pose_model(ctx, model)
         if chosen["path"]:
             names = {int(k): str(v) for k, v in dict(model.names).items()}
             mapping = ap.map_head_classes(list(names.values()), chosen["class_map"], ctx.classes)
@@ -299,6 +319,18 @@ def build_predictor(ctx, status=None, conf=None, exclude=None, polygon=False):
         return collect(results, class_name_for)
 
     return predict
+
+
+def _check_pose_model(ctx, model):
+    """A pose model with as many keypoints per object as the workspace's skeleton."""
+    if getattr(model, "task", None) != "pose":
+        raise AssistantError(f"That model is not a pose model (its task is {getattr(model, 'task', '?')}). Train one here "
+                             f"or choose a -pose model.")
+    shape = getattr(getattr(model, "model", None), "kpt_shape", None) or (getattr(model.model, "yaml", {}) or {}).get("kpt_shape")
+    want = len(wcfg.get_skeleton(ctx.ws.name)["keypoints"])
+    if shape and int(shape[0]) != want:
+        raise AssistantError(f"The model finds {int(shape[0])} keypoints per object, the skeleton of this workspace has "
+                             f"{want}. Choose a model trained on the same skeleton (the COCO person template has 17).")
 
 
 def _cleanup():
@@ -342,7 +374,7 @@ def infer_one(ctx, name, bboxes, polygons, polygon=False, status=None):
         new_polygons = [[[list(pt) for pt in p["poly"]], p["cls"]] for p in kept]
     else:
         kept = merge(preds, [tuple(b[:4]) for b in bboxes])
-        new_boxes = [[*p["rect"], p["cls"]] for p in kept]
+        new_boxes = [[*p["rect"], p["cls"]] + ([p["kpts"]] if "kpts" in p else []) for p in kept]
     skipped = len(preds) - len(kept)
     kind = "polygons" if is_polygon else "bboxes"
     message = f"Added {len(kept)} {kind}" + (f" ({skipped} skipped: overlap with existing)" if skipped else "")
@@ -454,7 +486,7 @@ def autoannotate(ctx, job, only_unlabeled=True, polygon=False):
 
     def save(name, shape, bboxes, polygons):
         with ws.lock:
-            aio.write_label(ws.labels, name, ws.task, shape[1], shape[0], bboxes, polygons, classes)
+            aio.write_label(ws.labels, name, ws.task, shape[1], shape[0], bboxes, polygons, classes, ws.kpts())
 
     def work():
         predict = build_predictor(ctx, lambda text: job.progress(text=text), polygon=polygon)
@@ -484,7 +516,7 @@ def settings_payload(ws):
     cfg = ctx.cfg
     out = {
         "mode": ctx.mode, "provider": ctx.provider, "classes": ctx.classes,
-        "title": "Your classification model" if ctx.mode == "classify" else assistant_modes.title(ctx.mode),
+        "title": {"classify": "Your classification model", "pose": "Your pose model"}.get(ctx.mode) or assistant_modes.title(ctx.mode),
         "confidence": cfg["confidence"], "yolo_world": cfg["yolo_world"], "yoloe": cfg["yoloe"], "custom_model": cfg["custom_model"],
         "locate_anything": cfg["locate_anything"], "custom_head": cfg["custom_head"], "sam2_dynamic": cfg["sam2_dynamic"],
         "batch": cfg["batch"],
@@ -648,7 +680,7 @@ def save_settings(ws, data):
             raise EditError("Choose an image size from the list.")
         cfg["sam2_dynamic"].update(model=data["model"], imgsz=size, max_references=refs, min_score=score)
         cfg["provider"] = wcfg.PROVIDER_SAM2
-    elif section == "classify":
+    elif section in ("classify", "pose"):
         path = str(data.get("model_path") or "").strip()
         if path:
             full = _resolve(ws.base_dir, path)

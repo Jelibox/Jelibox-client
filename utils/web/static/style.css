@@ -139,6 +139,12 @@ input[type=number] { width: 120px; background: var(--card); border: 1px solid va
 .ed-class:hover { background: var(--card2); }
 .ed-class.on { background: var(--accent-tint); color: var(--accent); font-weight: 700; }
 .ed-class i { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.ed-kpts { max-height: 260px; overflow-y: auto; }
+.ed-kpt { display: flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+.ed-kpt:hover { background: var(--card2); }
+.ed-kpt.on { background: var(--accent-tint); color: var(--accent); font-weight: 700; }
+.ed-kpt-v { width: 12px; text-align: center; }
+.sk-form textarea { margin-bottom: 8px; }
 .ed-vis { overflow: auto; }
 .ed-visrow { display: flex; align-items: center; gap: 8px; margin: 0; padding: 4px 2px; font-size: 13px; color: var(--txt1); font-weight: 400; }
 .ed-visrow span { flex: 1; }

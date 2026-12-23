@@ -87,7 +87,7 @@ def run_batch(images, *, read_image, predict, load_annotations, save_annotations
                     polygons = list(polygons) + [[p["poly"], p["cls"]] for p in kept]
                 else:
                     kept = merge(preds, [tuple(b[:4]) for b in bboxes])
-                    bboxes = list(bboxes) + [[*p["rect"], p["cls"]] for p in kept]
+                    bboxes = list(bboxes) + [[*p["rect"], p["cls"]] + ([p["kpts"]] if "kpts" in p else []) for p in kept]
                 if kept:
                     save_annotations(name, img.shape, bboxes, polygons)
                     res.annotated += 1

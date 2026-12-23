@@ -30,9 +30,15 @@ def _draw(image, found, palette, offset=(0, 0), scale=1.0, numbers=True):
         return int(round((x - ox) * scale)), int(round((y - oy) * scale))
 
     for i, box in enumerate(found["bboxes"]):
-        x1, y1, x2, y2, cls = box
+        x1, y1, x2, y2, cls = box[:5]
         color = palette.get(cls, (0, 136, 255))
         cv2.rectangle(image, pt(x1, y1), pt(x2, y2), color, thick)
+        for k, (kx, ky, v) in enumerate(box[5] if len(box) > 5 else []):        # Pose: the keypoints, numbered
+            if v:
+                cv2.circle(image, pt(kx, ky), thick + 2, color, -1 if v == 2 else thick)
+                if numbers:
+                    cv2.putText(image, str(k), (pt(kx, ky)[0] + 3, pt(kx, ky)[1] - 3), cv2.FONT_HERSHEY_SIMPLEX,
+                                font * 0.8, color, 1, cv2.LINE_AA)
         label = f"{i}:{cls}" if numbers else cls
         x, y = pt(x1, y1)
         cv2.putText(image, label, (x + 2, max(12, y - 4)), cv2.FONT_HERSHEY_SIMPLEX, font, color, thick, cv2.LINE_AA)

@@ -9,6 +9,8 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-23
+
 ### Changed
 
 - **A calmer, clearer page.** Cool, light surfaces with white panels, and one teal for the main action and the current choice (a colour no task uses), so the other strong colours carry meaning only: the task's colour (a stripe along the top, chips, the task tiles, now with an icon each), green / amber / red for ok / warning / danger, and indigo for charts and progress. Red is no longer a filled button except to confirm a delete, so it is not mistaken for Object Detection's colour. The account's buttons (users and roles, password, theme, sign out) are in one menu under your name; selecting a workspace shows its datasets, numbers and buttons (Open, Analyze, Assignments); the editor's header fits one row with **Edit**, **Claude** and **Model** menus (keyboard shortcuts unchanged); its Information panel is a tidy list with a progress bar; a chosen box is drawn white on a dark halo instead of red; the picture sits on a neutral grey so its colours look true; every field, list and button looks the same everywhere.
@@ -395,7 +397,8 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 - The redundant top-right mode and "Text: ON" badges.
 - The neon "cyber terminal" look.
 
-[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v4.0.0...HEAD
+[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v4.1.0...HEAD
+[4.1.0]: https://github.com/Jelibox/Jelibox-client/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/Jelibox/Jelibox-client/compare/v3.2.0...v4.0.0
 [3.2.0]: https://github.com/Jelibox/Jelibox-client/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/Jelibox/Jelibox-client/compare/v3.0.0...v3.1.0

@@ -67,11 +67,11 @@ def unreleased_body(changelog):
 
 def release_changelog(changelog, version, date, repo_url=REPO_URL):
     """Move [Unreleased] into a dated version section and keep the compare links right."""
-    body = unreleased_body(changelog)
-    if not body:
-        raise ValueError("[Unreleased] is empty - write down what changed first")
     nl = "\r\n" if "\r\n" in changelog else "\n"
     text = changelog.replace("\r\n", "\n")
+    body = unreleased_body(text)                # from the LF text: a CRLF body would come out as \r\r\n
+    if not body:
+        raise ValueError("[Unreleased] is empty - write down what changed first")
 
     text = re.sub(r"^## \[Unreleased\][^\n]*\n(.*?)(?=^## \[|^\[Unreleased\]:|\Z)",
                   f"## [Unreleased]\n\n## [{version}] - {date}\n\n{body}\n\n", text, count=1, flags=re.M | re.S)

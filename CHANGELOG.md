@@ -9,6 +9,8 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-23
+
 ### Added
 
 - **Pose.** The fourth task: draw a box and click its points in order (Shift+click = hidden, N skips a point, right-click a point to hide or remove it, drag to move it). One skeleton per workspace (the Skeleton window: point names, lines, left / right mirror pairs; the 17 COCO person points to start with). Add Workspace reads YOLO pose and COCO keypoints and takes their skeleton, Export Dataset writes YOLO pose (kpt_shape, flip_idx) or COCO keypoints with mirrored copies swapping left and right, Train trains a -pose model and shows the keypoint mAP, Infer and Auto-annotate add boxes with their points, and Claude can write keypoints inside a run.
@@ -377,7 +379,8 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 - The redundant top-right mode and "Text: ON" badges.
 - The neon "cyber terminal" look.
 
-[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/Jelibox/Jelibox-client/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/Jelibox/Jelibox-client/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/Jelibox/Jelibox-client/compare/v2.2.0...v3.0.0
 [2.2.0]: https://github.com/Jelibox/Jelibox-client/compare/v2.1.1...v2.2.0

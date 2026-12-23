@@ -85,6 +85,7 @@ class ChangelogTests(unittest.TestCase):
         out = R.release_changelog(crlf, "0.1.0", "2026-10-04", self.URL)
         self.assertIn("\r\n", out)
         self.assertNotIn("\n", out.replace("\r\n", ""))
+        self.assertNotIn("\r\r", out, "the moved section must not get a second CR")
 
 
 if __name__ == "__main__":

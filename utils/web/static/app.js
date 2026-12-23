@@ -3,7 +3,7 @@
 const app = document.getElementById('app');
 const state = { user: null, workspaces: [], selected: null, open: new Set(), mode: null, modes: [], tasks: [], task: null };
 
-import { h, api, toast, dialog, confirmBox, theme, setTheme, whenSignedOut, watchJob, pickServer, setTask } from './ui.js';
+import { h, api, toast, dialog, confirmBox, theme, setTheme, whenSignedOut, watchJob, pickServer, setTask, menuButton } from './ui.js';
 import { openEditor } from './editor.js';
 import { splitBar } from './export.js';
 import { openAnalyze } from './analyze.js';
@@ -266,7 +266,7 @@ async function assignmentsDialog(wsName) {
         h('label', {}, 'Note for the annotator'), note,
         h('div', { class: 'row' }, h('button', { class: 'btn primary', disabled: !data.free, onclick: () => act(() =>
           api(path, 'POST', { annotator: who.value, count: Number(count.value), deadline: due.get(), note: note.value })) }, 'Assign')))
-        : h('p', { class: 'muted' }, 'Nobody has the annotator role in this workspace. An administrator gives it (Users > Roles).'),
+        : h('p', { class: 'muted' }, 'Nobody has the annotator role in this workspace. An administrator gives it (account menu > Users and roles > Roles).'),
       team,
       h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => overlay.remove() }, 'Close')));
   }
@@ -307,6 +307,21 @@ const TASK_NOTES = {
   classification: 'One class for the whole picture.',
 };
 
+// One glyph per task, white on its colour: a box, an outline, a skeleton, a tagged picture
+const TASK_ICONS = {
+  detection: '<svg viewBox="0 0 64 64" fill="none" stroke="#fff" stroke-width="3"><rect x="10" y="16" width="44" height="36" rx="3"/><rect x="10" y="7" width="22" height="9" rx="2" fill="#fff" stroke="none"/><g fill="#fff" stroke="none"><rect x="7" y="13" width="6" height="6"/><rect x="51" y="13" width="6" height="6"/><rect x="7" y="49" width="6" height="6"/><rect x="51" y="49" width="6" height="6"/></g></svg>',
+  segmentation: '<svg viewBox="0 0 64 64" fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round"><path d="M14 40 L20 16 L38 10 L54 24 L50 46 L30 54 Z" fill="rgba(255,255,255,.22)"/><g fill="#fff" stroke="none"><circle cx="14" cy="40" r="4"/><circle cx="20" cy="16" r="4"/><circle cx="38" cy="10" r="4"/><circle cx="54" cy="24" r="4"/><circle cx="50" cy="46" r="4"/><circle cx="30" cy="54" r="4"/></g></svg>',
+  pose: '<svg viewBox="0 0 64 64" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M32 18 V36 M32 22 L20 30 L16 40 M32 22 L44 30 L48 40 M32 36 L24 48 L22 58 M32 36 L40 48 L42 58"/><g fill="#fff" stroke="none"><circle cx="32" cy="10" r="6"/><circle cx="20" cy="30" r="3.5"/><circle cx="44" cy="30" r="3.5"/><circle cx="16" cy="40" r="3.5"/><circle cx="48" cy="40" r="3.5"/><circle cx="24" cy="48" r="3.5"/><circle cx="40" cy="48" r="3.5"/><circle cx="32" cy="36" r="3.5"/></g></svg>',
+  classification: '<svg viewBox="0 0 64 64" fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round"><rect x="8" y="12" width="40" height="34" rx="4"/><path d="M12 40 L24 28 L32 36 L38 30 L46 38"/><circle cx="36" cy="21" r="3.5" fill="#fff" stroke="none"/><path d="M40 40 H56 L60 47 L56 54 H40 Z" fill="#fff" stroke="none"/></svg>',
+};
+function taskIcon(id) {
+  const box = document.createElement('div');
+  box.innerHTML = TASK_ICONS[id] || '';
+  const svg = box.firstChild;
+  if (svg) svg.setAttribute('class', 'ticon');
+  return svg;
+}
+
 function taskPicker() {
   const last = localStorage.getItem('jelibox-task');
   const tiles = state.tasks.map((t) => {
@@ -314,7 +329,7 @@ function taskPicker() {
     return h('button', {
       class: 'task-tile' + (t.id === last ? ' on' : ''), style: `--task:${t.color}`, disabled: !t.ready,
       onclick: () => { location.hash = '#/' + t.id; },
-    }, h('b', {}, t.title), h('span', {}, TASK_NOTES[t.id] || ''),
+    }, taskIcon(t.id), h('b', {}, t.title), h('span', {}, TASK_NOTES[t.id] || ''),
       h('em', {}, t.ready ? `${n} workspace${n === 1 ? '' : 's'}` : 'Coming in a next version'));
   });
   return h('div', { style: 'height:100%' }, header('TASKS'),
@@ -350,7 +365,8 @@ function workspaceTree() {
   const top = h('div', { class: 'side-part' }, h('h4', {}, taskTitle(state.task).toUpperCase()));
   const bottom = h('div', { class: 'side-part others' }, h('h4', {}, 'OTHER WORKSPACES'),
     h('p', { class: 'muted hint' }, 'Other tasks, or from an older Jelibox. Copy one here to annotate it for this task: its pictures are shared, not copied.'));
-  side.append(top, bottom);
+  side.append(top);
+  if (state.user.admin || state.user.manager) side.append(bottom);      // copying a workspace to a task is a manager's job
   if (!mine.length) top.append(h('p', { class: 'muted', style: 'margin:10px' }, state.user.admin ? `No workspace in ${taskTitle(state.task)} yet. Use "+ Add Workspace", or copy one from below.`
     : `None of your workspaces has ${taskTitle(state.task)} annotations.`));
   if (!others.length) bottom.append(h('p', { class: 'muted', style: 'margin:10px' }, 'None.'));
@@ -399,7 +415,7 @@ async function confirmDelete(name, instance) {
   const overlay = dialog('Delete', box);
   box.append(h('div', { class: 'row' },
     h('button', { class: 'btn', onclick: () => overlay.remove() }, 'Cancel'),
-    h('button', { class: 'btn danger', onclick: async () => {
+    h('button', { class: 'btn danger solid', onclick: async () => {
       overlay.remove();
       try {
         const path = 'workspaces/' + encodeURIComponent(name) + (instance ? '/instances/' + encodeURIComponent(instance) : '');
@@ -622,36 +638,67 @@ function header(small, ...middle) {
       h('div', {}, h('b', {}, 'Jelibox'), h('small', {}, small))),
     ...middle,
     h('div', { class: 'spacer' }),
-    h('span', { class: 'who' }, state.user.name),
-    state.user.admin ? h('button', { class: 'btn', onclick: manageUsers }, 'Users') : null,
-    h('button', { class: 'btn', onclick: () => passwordDialog() }, 'Password'),
-    h('button', { class: 'btn', onclick: toggleTheme }, theme() === 'dark' ? 'Light' : 'Dark'),
-    h('button', { class: 'btn ghost', onclick: signOut }, 'Sign out'));
+    accountMenu());
+}
+
+// The account's things in one menu: who you are and as what, users and roles (administrator), password, theme, sign out
+function accountMenu() {
+  const u = state.user;
+  const roles = [...new Set(Object.values(u.roles || {}).flat())].map((r) => ROLE_NAMES[r]).join(', ');
+  return menuButton(h('span', { class: 'account' }, h('span', { class: 'avatar' }, (u.name || '?')[0]), u.name), () => [
+    { head: u.admin ? 'ADMINISTRATOR' : (roles ? roles.toUpperCase() : 'NO ROLE YET') },
+    u.admin ? { label: 'Users and roles', onclick: manageUsers } : null,
+    { label: 'Change password', onclick: () => passwordDialog() },
+    { label: theme() === 'dark' ? 'Light theme' : 'Dark theme', onclick: toggleTheme },
+    '-',
+    { label: 'Sign out', onclick: signOut },
+  ], { cls: 'ghost', title: 'Your account' });
+}
+
+// The selected workspace: what it holds and what you may do with it (the buttons follow your role)
+function workspaceDetail(ws) {
+  const first = ws.instances[0];
+  const open = (inst) => { location.hash = `#/${state.task}/ws/` + encodeURIComponent(inst); };
+  const roles = Object.keys(ROLE_NAMES).filter((r) => (state.user.roles || {})[ws.name] && state.user.roles[ws.name].includes(r));
+  return h('div', { class: 'wsd' },
+    h('div', { class: 'wsd-head' },
+      h('div', {}, h('h2', {}, ws.name),
+        h('div', { class: 'wsd-sub' }, (ws.tasks || []).map((t) => h('i', { class: 'chip', style: `--task:${(taskOf(t) || {}).color || '#888'}` }, taskTitle(t).replace('Object ', '').replace('Image ', ''))),
+          h('span', { class: 'muted' }, state.user.admin ? 'administrator' : roles.map((r) => ROLE_NAMES[r]).join(' + ')))),
+      h('div', { class: 'wsd-actions' },
+        can(ws, 'manage') ? h('button', { class: 'btn', title: `Charts and numbers of "${ws.name}"`, onclick: () => openAnalyze(ws.name) }, 'Analyze') : null,
+        can(ws, 'manage') ? h('button', { class: 'btn', title: `Give pictures of "${ws.name}" to annotators, with a deadline`, onclick: () => assignmentsDialog(ws.name) }, 'Assignments') : null,
+        first ? h('button', { class: 'btn primary', onclick: () => open(first.name) }, ws.instances.length > 1 ? `Open ${first.name}` : 'Open') : null)),
+    h('div', { class: 'wsd-stats' },
+      h('div', {}, h('b', {}, ws.counted ? ws.images : '-'), h('span', {}, ws.counted ? 'pictures' : 'pictures (not counted yet)')),
+      h('div', {}, h('b', {}, ws.instances.length), h('span', {}, ws.instances.length === 1 ? 'dataset folder' : 'dataset folders')),
+      h('div', {}, h('b', {}, (ws.tasks || []).length), h('span', {}, (ws.tasks || []).length === 1 ? 'task' : 'tasks'))),
+    h('table', { class: 'users wsd-sets' },
+      h('tr', {}, h('th', {}, 'Dataset folder'), h('th', {}, 'Pictures'), h('th', {}, '')),
+      ...ws.instances.map((i) => h('tr', {}, h('td', {}, h('b', {}, i.name)), h('td', {}, i.images == null ? 'not counted' : i.images),
+        h('td', { style: 'text-align:right' }, h('button', { class: 'btn small', onclick: () => open(i.name) }, 'Open'))))),
+    can(ws, 'manage') ? h('div', { class: 'row', style: 'justify-content:flex-start' },
+      h('button', { class: 'btn small', onclick: () => addWorkspace(ws.name) }, '+ Add pictures'),
+      state.user.admin ? h('button', { class: 'btn small danger', onclick: () => confirmDelete(ws.name) }, 'Delete workspace') : null) : null);
 }
 
 function workspacesView() {
-  const analyzable = state.workspaces.some((w) => w.name === state.selected && (w.tasks || []).includes(state.task) && can(w, 'manage'));
+  const selected = state.workspaces.find((w) => w.name === state.selected && (w.tasks || []).includes(state.task));
+  const annotator = Object.values(state.user.roles || {}).some((r) => r.includes('annotator'));
   return h('div', { style: 'height:100%' },
     header('WORKSPACES',
       h('button', { class: 'task-chip', style: `--task:${(taskOf(state.task) || {}).color}`, title: 'Choose another task', onclick: () => { location.hash = ''; } }, '◂ ' + taskTitle(state.task)),
       state.task === 'classification' || state.task === 'pose' || !state.user.admin ? null : h('button', { class: 'btn', onclick: chooseMode }, 'Mode: ' + modeTitle()),
       state.user.manager || state.user.admin ? h('button', { class: 'btn', onclick: refresh }, 'Refresh') : null,
-      state.user.admin ? h('button', { class: 'btn primary', onclick: () => addWorkspace(null) }, '+ Add Workspace') : null,
-      !(state.user.manager || state.user.admin) ? null : h('button', {
-        class: 'btn', disabled: !analyzable, title: analyzable ? `Charts and numbers of "${state.selected}"` : 'Select a workspace first',
-        onclick: () => openAnalyze(state.selected),
-      }, 'Analyze'),
-      (() => {
-        const ws = state.workspaces.find((w) => w.name === state.selected && (w.tasks || []).includes(state.task));
-        return ws && can(ws, 'manage') ? h('button', { class: 'btn', title: `Give pictures of "${ws.name}" to annotators, with a deadline`, onclick: () => assignmentsDialog(ws.name) }, 'Assignments') : null;
-      })()),
+      state.user.admin ? h('button', { class: 'btn primary', onclick: () => addWorkspace(null) }, '+ Add Workspace') : null),
     h('div', { class: 'shell' }, workspaceTree(),
-      h('div', { class: 'stage' }, monitorPanel(),
-        Object.values(state.user.roles || {}).some((r) => r.includes('annotator')) ? myAssignments() : null,
-        h('div', { class: 'welcome' },
-        h('img', { src: '/static/jelibox.svg', alt: '' }), h('h1', {}, 'Jelibox'),
-        h('p', {}, 'Soft to use. Sharp on every object.'),
-        h('p', {}, 'Select a workspace on the left, then pick a dataset to start annotating.')))));
+      h('div', { class: 'stage' },
+        annotator ? myAssignments() : null,
+        selected ? workspaceDetail(selected) : h('div', { class: 'welcome' },
+          h('img', { src: '/static/jelibox.svg', alt: '' }), h('h1', {}, 'Jelibox'),
+          h('p', {}, 'Soft to use. Sharp on every object.'),
+          h('p', {}, annotator ? 'Open one of your assignments above, or pick a workspace on the left.' : 'Select a workspace on the left to see its datasets.')),
+        state.user.admin || state.user.manager ? monitorPanel() : null)));
 }
 
 function passwordDialog() {

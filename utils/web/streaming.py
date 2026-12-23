@@ -182,7 +182,7 @@ class Streams:
             raise EditError(f"The confidence must be between {CONF_RANGE[0]} and {CONF_RANGE[1]}.")
         model_file = assistant.Ctx(ws).custom_model_file()
         if not model_file:
-            raise EditError("This workspace has no trained model yet. Train one first (the Train button), or choose a "
+            raise EditError("This workspace has no trained model yet. Train one first (Model > Train in the editor), or choose a "
                             "model in the Label Assistant.")
         assistant.acquire(user, "Stream")                                      # raises assistant.Busy
         try:

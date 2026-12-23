@@ -297,7 +297,7 @@ def model_info(ws):
 def check_model_request(ws, req):
     path = os.path.join(ws.models, "modelAssistant.pt")
     if not os.path.isfile(path):
-        raise EditError("This workspace has no trained model yet. Train one first (the Train button).")
+        raise EditError("This workspace has no trained model yet. Train one first (Model > Train in the editor).")
     if req.get("format") not in dict((b, a) for a, b in MODEL_FORMATS):
         raise EditError("Choose a format.")
     return path, _int(req.get("imgsz", 640), "The image size", 32, 8192)

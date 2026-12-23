@@ -80,7 +80,7 @@ export function confirmBox(title, message, okText = 'OK', danger = false) {
     const done = (v) => { overlay.remove(); resolve(v); };
     body.append(h('div', { class: 'row' },
       h('button', { class: 'btn', onclick: () => done(false) }, 'Cancel'),
-      h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), onclick: () => done(true) }, okText)));
+      h('button', { class: 'btn ' + (danger ? 'danger solid' : 'primary'), onclick: () => done(true) }, okText)));
   });
 }
 
@@ -146,3 +146,34 @@ export function pickServer({ start = '', ext = '' } = {}) {
   });
 }
 
+
+// A small menu under a button: items = [{ label, onclick, hint, disabled }] (null / false are skipped), '-' = a line,
+// { head } = a title. Closes on a click outside, Escape, or after a choice.
+export function menu(anchor, items) {
+  document.querySelectorAll('.menu').forEach((m) => m.remove());
+  const box = h('div', { class: 'menu', role: 'menu' });
+  const close = () => { box.remove(); document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', esc, true); };
+  const outside = (e) => { if (!box.contains(e.target) && e.target !== anchor && !anchor.contains(e.target)) close(); };
+  const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  for (const it of items) {
+    if (!it) continue;
+    if (it === '-') box.append(h('hr'));
+    else if (it.head) box.append(h('div', { class: 'menu-head' }, it.head));
+    else box.append(h('button', { role: 'menuitem', disabled: !!it.disabled, title: it.title || '', onclick: () => { close(); it.onclick(); } },
+      it.label, it.hint ? h('small', {}, it.hint) : null));
+  }
+  document.body.append(box);
+  const r = anchor.getBoundingClientRect(), w = box.offsetWidth;
+  box.style.top = `${r.bottom + 6}px`;
+  box.style.left = `${Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))}px`;
+  setTimeout(() => { document.addEventListener('mousedown', outside, true); document.addEventListener('keydown', esc, true); });
+  return box;
+}
+
+// A button that opens a menu (label + a small arrow)
+export function menuButton(label, items, opts = {}) {
+  const b = h('button', { class: 'btn' + (opts.cls ? ' ' + opts.cls : ''), title: opts.title || '', 'aria-haspopup': 'menu',
+    onclick: () => (document.querySelector('.menu') ? document.querySelectorAll('.menu').forEach((m) => m.remove()) : menu(b, typeof items === 'function' ? items() : items)) },
+  label, h('span', { class: 'caret-down' }, '▾'));
+  return b;
+}

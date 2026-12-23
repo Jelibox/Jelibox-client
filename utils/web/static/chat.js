@@ -1,5 +1,5 @@
 // Claude Code in the page: a chat that annotates through Jelibox's own tools (everything it writes to the annotations sits
-// in a run you review with the Review button). It runs the Claude Code that is installed and signed in on the SERVER; no API key.
+// in a run you review under Claude > Claude's runs). It runs the Claude Code that is installed and signed in on the SERVER; no API key.
 // Slash commands (/compact, /clear, /model, /artifacts, /help), the context size, saved chats and the pages Claude makes live here.
 
 import { h, api, toast, dialog } from './ui.js';
@@ -92,7 +92,7 @@ export async function openChat(ed) {
       h('button', { class: 'btn small', onclick: () => run('/clear') }, 'New chat'),
       me.admin ? h('button', { class: 'btn small', onclick: () => claudeSettings() }, 'Settings') : null,
       h('button', { class: 'btn small', onclick: () => close() }, 'Close'))),
-    h('p', { class: 'muted chat-note' }, 'Annotations change only through a run: check it under Review, accept it or put it back. Text and pictures go to Anthropic through Claude Code. Chats are kept; Claude Code compacts long ones by itself.')), true);
+    h('p', { class: 'muted chat-note' }, 'Annotations change only through a run: check it under Claude > Claude\'s runs, accept it or put it back. Text and pictures go to Anthropic through Claude Code. Chats are kept; Claude Code compacts long ones by itself.')), true);
   overlay.firstChild.classList.add('wide');
   let next = 0, timer = null, closed = false, lastTool = 0, running = false;
 

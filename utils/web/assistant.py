@@ -394,7 +394,7 @@ def classifier(ctx, status=None):
     file = ctx.custom_model_file()
     if not file:
         raise AssistantError(f"The model was not found:\n{chosen['path']}" if chosen["path"]
-                             else "This workspace has no trained classification model yet. Train one first (the Train button).")
+                             else "This workspace has no trained classification model yet. Train one first (Model > Train in the editor).")
     if status:
         status("Loading the model ...")
     model = YOLO(file)

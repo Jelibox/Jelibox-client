@@ -47,7 +47,7 @@ export async function openStream(ed) {
 
   const side = h('div', { class: 'stream-side' },
     info.model ? h('div', { class: 'muted' }, 'Model: ', h('b', {}, info.model))
-      : h('div', { class: 'note' }, 'This workspace has no trained model yet. Train one first (the Train button), or choose a model in the Label Assistant.'),
+      : h('div', { class: 'note' }, 'This workspace has no trained model yet. Train one first (Model > Train in the editor), or choose a model in the Label Assistant.'),
     h('h4', {}, 'Video file'),
     fileInput, upBar, upText,
     h('h4', {}, 'YouTube'),

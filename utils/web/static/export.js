@@ -354,7 +354,7 @@ export async function openExportModel(ed) {
   };
   fmt.onchange = plain;
   const body = h('div', { class: 'form' },
-    info.has_model ? h('p', { class: 'muted' }, `Model: ${info.model}`) : h('div', { class: 'note' }, 'This workspace has no trained model yet. Train one first (the Train button).'),
+    info.has_model ? h('p', { class: 'muted' }, `Model: ${info.model}`) : h('div', { class: 'note' }, 'This workspace has no trained model yet. Train one first (Model > Train in the editor).'),
     h('label', {}, 'Format'), fmt, h('label', {}, 'Image size (px)'), size,
     h('div', { style: 'margin-top:8px' }, info.options.map((o) => h('label', { class: 'check' }, boxes[o], ' ' + o[0].toUpperCase() + o.slice(1)))),
     h('p', {}, h('a', { href: 'https://docs.ultralytics.com/modes/export/#arguments', target: '_blank', rel: 'noopener' }, 'Ultralytics export arguments')), error);

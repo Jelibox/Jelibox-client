@@ -2,7 +2,7 @@
 // Coordinates of boxes and polygons are ALWAYS original picture pixels; only drawing converts to the screen.
 // Pose: a box carries its keypoints as a 6th item, [[x, y, v], ...] in skeleton order (v 0 missing, 1 hidden, 2 visible).
 
-import { h, api, toast, dialog, confirmBox } from './ui.js';
+import { h, api, toast, dialog, confirmBox, menuButton } from './ui.js';
 import { runAssist, inferDialog, settingsDialog } from './assistant.js';
 import { openExportDataset, openExportModel } from './export.js';
 import { openTrain } from './train.js';
@@ -10,6 +10,7 @@ import { openStream } from './stream.js';
 import { agentDialog } from './agents.js';
 import { openChat } from './chat.js';
 
+const PICK = '#FFFFFF', HALO = 'rgba(15, 12, 8, .65)', MULTI = '#FFC53D', ACTIVE = '#6B7BFF';   // chosen, its halo, several, the active point
 const MIN_BOX = 8;                 // pixels of the original picture (smaller boxes are ignored, like the desktop)
 const HISTORY_LIMIT = 200;
 const AUTOSAVE_MS = 2500;
@@ -49,43 +50,55 @@ export function openEditor(root, instance, env) {
     const b = h('button', { class: 'btn' + (opts.cls ? ' ' + opts.cls : ''), title: opts.title || '', onclick }, label);
     return b;
   }
-  const bUndo = hb('Undo', () => undo(), { title: 'Ctrl+Z' });
-  const bRedo = hb('Redo', () => redo(), { title: 'Ctrl+Y or Ctrl+Shift+Z' });
+  const bUndo = hb('↶', () => undo(), { title: 'Undo (Ctrl+Z)' });
+  const bRedo = hb('↷', () => redo(), { title: 'Redo (Ctrl+Y or Ctrl+Shift+Z)' });
   const bMode = hb('Mode', () => toggleMode(), { title: 'Switch between box and polygon (M)' });
   bMode.hidden = env.task !== 'segmentation';                 // polygons belong to Object Segmentation only
-  const bMask = hb('ZeroFill: OFF', () => toggleMask(), { title: 'Black out regions of the picture (written to the file when you leave it)' });
   const bSubmit = hb('Submit for review', () => submitWork(), { cls: 'primary', title: 'Send the pictures you saved to the reviewer' });
   bSubmit.hidden = true;
   const bQueue = hb('To review', () => toggleReview(), { title: 'Only the pictures annotators submitted: approve or reject them (Y approves)' });
   bQueue.hidden = true;
-  const bClaude = hb('Claude', () => openChat(ed), { title: 'Ask Claude to annotate or check this dataset (runs the Claude Code that is signed in on the server)' });
   // locked while Claude Code is not installed / not signed in on the server
+  let claudeLock = '';
   api('claude').then((c) => {
     if (c.installed && c.logged_in) return;
-    bClaude.disabled = true;
-    bClaude.title = c.installed ? 'Locked: Claude Code is installed on the server but not signed in (run `claude` there once).'
+    claudeLock = c.installed ? 'Locked: Claude Code is installed on the server but not signed in (run `claude` there once).'
       : 'Locked: Claude Code is not installed on the server (install it there and run `claude` once to sign in).';
   }).catch(() => {});
-  const bAgent = hb('Review', () => agentDialog(ed), { title: 'What Claude wrote here: check it, accept it or put it back' });
+  // the header in groups: where you are | moving | editing | (the role's work) ... | the assistant | Claude | the model
+  const bEdit = menuButton('Edit', () => [
+    { label: 'Repeat previous picture', hint: 'E', onclick: () => repeat() },
+    can('manage') ? { label: `ZeroFill: ${S.maskMode ? 'on' : 'off'}`, title: 'Black out regions of the picture (written to the file when you leave it)', onclick: () => toggleMask() } : null,
+    can('manage') ? '-' : null,
+    can('manage') ? { label: 'Delete this picture', hint: 'Del', onclick: () => deleteImage() } : null,
+  ], { title: 'Repeat, ZeroFill, delete the picture' });
+  const bClaude = menuButton('Claude', () => [
+    can('manage') && { label: 'Chat with Claude', disabled: !!claudeLock, title: claudeLock || 'Ask Claude to annotate or check this dataset (runs the Claude Code that is signed in on the server)', onclick: () => openChat(ed) },
+    { label: "Claude's runs", hint: S.agentN ? String(S.agentN) : '', title: 'What Claude wrote here: check it, accept it or put it back', onclick: () => agentDialog(ed) },
+  ], { title: 'Claude: chat and what it wrote' });
+  const bModel = menuButton('Model', () => [
+    { label: 'Train', hint: 'T', onclick: () => openTrain(ed) },
+    { label: 'Export dataset', title: 'Export the dataset (YOLO, Pascal VOC, COCO ...)', onclick: () => openExportDataset(ed) },
+    { label: 'Export model', title: 'Export the trained model (ONNX, TensorRT ...)', onclick: () => openExportModel(ed) },
+    '-',
+    { label: 'Stream', title: 'Run the trained model on a video file or a YouTube link', onclick: () => openStream(ed) },
+  ], { title: 'Train, export, stream' });
+  const bAssist = hb('Label Assistant', () => settingsDialog(ed), { title: 'Settings of the Label Assistant mode chosen on the workspace page' });
+  const bTheme = hb(document.documentElement.dataset.theme === 'dark' ? '☀' : '☾', (e) => {
+    env.toggleTheme(); bTheme.textContent = document.documentElement.dataset.theme === 'dark' ? '☀' : '☾'; redraw();
+  }, { cls: 'ghost', title: 'Light / dark' });
+  const sep = () => h('span', { class: 'tb-sep' });
   const header = h('div', { class: 'header ed-header' },
-    h('button', { class: 'btn', title: 'Back to the workspaces (Esc)', onclick: () => leave() }, '⌂'),
+    h('button', { class: 'btn ghost', title: 'Back to the workspaces (Esc)', onclick: () => leave() }, '⌂'),
     h('div', { class: 'brand' }, h('img', { src: '/static/jelibox.svg', alt: '' }),
       h('div', {}, h('b', {}, 'Jelibox'), h('small', { class: 'ed-title' }, instance))),
     env.taskTitle ? h('span', { class: 'task-chip', title: 'The task you are annotating for' }, env.taskTitle) : null,
-    hb('◀ Prev', () => step(-1), { title: 'A or ←' }), hb('Next ▶', () => step(1), { title: 'D or →' }),
-    bUndo, bRedo, hb('Repeat', () => repeat(), { title: 'Copy the annotations of the previous picture here (E)' }),
-    hb('Delete', () => deleteImage(), { cls: 'danger', title: 'Delete this picture and its annotations (Del)' }),
-    bMode, bMask, bSubmit, bQueue,
+    sep(), hb('◀ Prev', () => step(-1), { title: 'A or ←' }), hb('Next ▶', () => step(1), { title: 'D or →' }),
+    sep(), bUndo, bRedo, bEdit, bMode,
+    bSubmit, bQueue,
     h('div', { class: 'spacer' }),
     hb('Infer', () => inferDialog(ed), { cls: 'primary', title: 'Label this picture or the whole dataset with the Label Assistant (G)' }),
-    hb('Label Assistant', () => settingsDialog(ed), { title: 'Settings of the Label Assistant mode chosen on the workspace page' }),
-    hb('Stream', () => openStream(ed), { title: 'Run the trained model on a video file or a YouTube link' }),
-    bClaude, bAgent,
-    hb('Train', () => openTrain(ed), { title: 'Train a model on this workspace (T)' }),
-    hb('Export Model', () => openExportModel(ed), { title: 'Export the trained model (ONNX, TensorRT ...)' }),
-    hb('Export Dataset', () => openExportDataset(ed), { title: 'Export the dataset as YOLO, Pascal VOC or COCO' }),
-    h('button', { class: 'btn', onclick: (e) => { env.toggleTheme(); e.target.textContent = document.documentElement.dataset.theme === 'dark' ? 'Light' : 'Dark'; } },
-      document.documentElement.dataset.theme === 'dark' ? 'Light' : 'Dark'));
+    bAssist, sep(), bClaude, bModel, bTheme);
 
   const classList = h('div', { class: 'ed-classes' });
   const visList = h('div', { class: 'ed-vis' });
@@ -114,7 +127,7 @@ export function openEditor(root, instance, env) {
     h('div', { class: 'ed-sec' }, h('span', {}, 'VISIBILITY'), h('span', { class: 'spacer' }), textBtn),
     visList);
 
-  const info = h('pre', { class: 'ed-info' });
+  const info = h('div', { class: 'ed-info' });
   const search = h('input', { type: 'text', placeholder: 'Search pictures', class: 'ed-search', oninput: () => { S.filter = search.value.toLowerCase(); renderImages(); } });
   const classFilter = h('select', { class: 'ed-search', title: 'Only pictures that contain this class', onchange: () => pickClassFilter() },
     h('option', { value: '' }, 'All classes'));
@@ -136,11 +149,7 @@ export function openEditor(root, instance, env) {
   // buttons of what this account's role may not do are taken away (the server refuses them anyway)
   function applyRights() {
     const manage = can('manage');
-    for (const b of header.querySelectorAll('button')) {
-      const label = b.textContent;
-      if (['Delete', 'Label Assistant', 'Stream', 'Train', 'Export Model', 'Export Dataset'].includes(label)) b.hidden = !manage;
-    }
-    bMask.hidden = !manage; bClaude.hidden = !manage; bAgent.hidden = !can('review');
+    bAssist.hidden = !manage; bModel.hidden = !manage; bClaude.hidden = !can('review');
     for (const b of left.querySelectorAll('.ed-sec .btn')) if (b !== textBtn) b.hidden = !manage;    // classes + / -, Skeleton
     for (const b of tagButtons) b.disabled = !manage;
     bSubmit.hidden = !S.assigned;
@@ -380,15 +389,16 @@ export function openEditor(root, instance, env) {
     } catch (err) { say(err.message); }
   }
 
-  // ---- what Claude wrote: the person checks it picture by picture (or in the Review dialog, run by run)
+  // ---- what Claude wrote: the person checks it picture by picture (or under Claude > Claude's runs, run by run)
   async function loadAgent() {
     try {
       const got = await api(`ws/${enc(S.instance)}/agent/pending`);
       S.agent = got.pending || {}; S.deleting = new Set(got.deleting || []);
     } catch (err) { S.agent = {}; S.deleting = new Set(); }
     const n = Object.keys(S.agent).length;
-    bAgent.textContent = n ? `Review (${n})` : 'Review';
-    bAgent.classList.toggle('primary', n > 0);
+    S.agentN = n;
+    bClaude.firstChild.textContent = n ? `Claude (${n})` : 'Claude';
+    bClaude.classList.toggle('primary', n > 0);
     renderAgent(); renderImages();
   }
 
@@ -551,7 +561,8 @@ export function openEditor(root, instance, env) {
       const color = colorOf(poly[1]), sel = i === S.selPoly;
       path(poly[0]);
       ctx.fillStyle = hexA(color, sel ? 0.28 : 0.14); ctx.fill();
-      ctx.lineWidth = sel ? 3 : 2; ctx.strokeStyle = sel ? '#ff3b3b' : color; ctx.stroke();
+      if (sel) { ctx.lineWidth = 6; ctx.strokeStyle = HALO; ctx.stroke(); }
+      ctx.lineWidth = sel ? 3 : 2; ctx.strokeStyle = sel ? PICK : color; ctx.stroke();
       if (sel) for (let k = 0; k < poly[0].length; k++) handle(poly[0][k], k === S.selPt);
       if (S.showText && poly[0].length) {
         const [px, py] = toScreen(poly[0][0][0], poly[0][0][1]);
@@ -562,9 +573,12 @@ export function openEditor(root, instance, env) {
     S.bboxes.forEach((b, i) => {
       if (S.hidden.has(b[4])) return;
       const single = i === S.selBox, multi = S.selBoxes.has(i);
-      const color = single ? '#ff3b3b' : multi ? '#ffd400' : colorOf(b[4]);
+      // the class colour stays on the label; a chosen box gets a white line on a dark halo, which reads on any picture
+      // and never looks like a class (several chosen with Shift: amber)
+      const color = colorOf(b[4]);
       const [x1, y1] = toScreen(b[0], b[1]), [x2, y2] = toScreen(b[2], b[3]);
-      ctx.lineWidth = single || multi ? 3 : 2; ctx.strokeStyle = color; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+      if (single || multi) { ctx.lineWidth = 6; ctx.strokeStyle = HALO; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1); }
+      ctx.lineWidth = single || multi ? 3 : 2; ctx.strokeStyle = single ? PICK : multi ? MULTI : color; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
       if (single) for (const [hx, hy] of handleSpots(x1, y1, x2, y2)) square(hx, hy);
       if (S.showText) {
         ctx.font = '12px "Segoe UI", sans-serif';
@@ -587,7 +601,7 @@ export function openEditor(root, instance, env) {
     if (S.drag && S.drag.type === 'select') {              // shift + drag selection rectangle
       const a = S.drag.start, m = S.drag.now || a;
       const [x1, y1] = toScreen(Math.min(a.x, m.x), Math.min(a.y, m.y)), [x2, y2] = toScreen(Math.max(a.x, m.x), Math.max(a.y, m.y));
-      ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5; ctx.strokeStyle = '#ffd400'; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1); ctx.setLineDash([]);
+      ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5; ctx.strokeStyle = MULTI; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1); ctx.setLineDash([]);
     }
 
     if (S.force) { ctx.lineWidth = 3; ctx.strokeStyle = '#c83c3c'; ctx.strokeRect(v.ox + 3, v.oy + 3, S.w * v.scale - 6, S.h * v.scale - 6); }
@@ -634,13 +648,13 @@ export function openEditor(root, instance, env) {
     return [[x1, y1], [mx, y1], [x2, y1], [x2, my], [x2, y2], [mx, y2], [x1, y2], [x1, my]];
   }
   function square(x, y) {
-    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#ff3b3b'; ctx.lineWidth = 1.5;
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = HALO; ctx.lineWidth = 1.5;
     ctx.fillRect(x - 4, y - 4, 8, 8); ctx.strokeRect(x - 4, y - 4, 8, 8);
   }
   function handle(p, active) {
     const [x, y] = toScreen(p[0], p[1]);
     ctx.beginPath(); ctx.arc(x, y, active ? 6 : 4.5, 0, 7);
-    ctx.fillStyle = active ? '#ff3b3b' : '#fff'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#ff3b3b'; ctx.stroke();
+    ctx.fillStyle = active ? ACTIVE : '#fff'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = HALO; ctx.stroke();
   }
   function drawPreview(points, color) {
     ctx.lineWidth = 2; ctx.strokeStyle = color; ctx.beginPath();
@@ -964,8 +978,7 @@ export function openEditor(root, instance, env) {
   }
   function toggleMask() {
     S.maskMode = !S.maskMode; S.maskPts = []; S.preview = []; clearSelection();
-    bMask.textContent = 'ZeroFill: ' + (S.maskMode ? 'ON' : 'OFF');
-    bMask.classList.toggle('primary', S.maskMode);
+    bEdit.classList.toggle('primary', S.maskMode);              // ZeroFill is on: the Edit menu says so (and the status bar)
     if (S.maskMode) toast('ZeroFill: click points (3 or more), double-click or Enter to finish. The area is written black into the picture when you leave it. Ctrl+Z undoes.');
     redraw(); updateStatus();
   }
@@ -1085,21 +1098,28 @@ export function openEditor(root, instance, env) {
     bMode.textContent = S.mode === 'polygon' ? 'Mode: Polygon' : 'Mode: Box';
     bUndo.disabled = !S.undo.length; bRedo.disabled = !S.redo.length;
   }
+  // INFORMATION: the picture, the dataset's progress, this picture's annotations and the size of every object
   function updateInfo() {
-    if (!S.name) { info.textContent = ''; return; }
-    const done = S.annotated.size, total = S.images.length, sep = '────────────────────────────';
+    if (!S.name) { info.replaceChildren(); return; }
+    const done = S.annotated.size, total = S.images.length, pct = total ? (100 * done / total) : 0;
     let visible = 0, hidden = 0;
     for (const b of S.bboxes) (S.hidden.has(b[4]) ? hidden++ : visible++);
     for (const p of S.polygons) (S.hidden.has(p[1]) ? hidden++ : visible++);
-    const lines = [sep, ` IMAGE ${S.idx + 1} / ${total}`, ` ${S.name}`, ` ${S.w}×${S.h} px   Scale: ${S.view.scale.toFixed(2)}×`, sep,
-      ' DATASET PROGRESS', ` ${done} / ${total} annotated (${total ? (100 * done / total).toFixed(1) : 0}%)`, ` ${total - done} remaining`, sep,
-      ` SPLIT  ${S.tag || 'no tag'}`, ` CLASS  ${(env.task === 'classification' ? S.label : S.curClass) || '-'}  (${S.classes.length} in all)`, ' ANNOTATIONS',
-      ` Total:    ${S.bboxes.length + S.polygons.length}`, `    BBoxes:  ${S.bboxes.length}`, `    Polygon: ${S.polygons.length}`,
-      ` Visible:  ${visible}` + (hidden ? `   Hidden: ${hidden}` : ''), ` Mode:     ${S.mode.toUpperCase()}`];
-    if (isPose) {
-      const placed = S.bboxes.reduce((n, b) => n + (b[5] || []).filter((pt) => pt[2]).length, 0);
-      lines.push(` Keypoints: ${placed} placed (${(S.skeleton || { keypoints: [] }).keypoints.length} per box)`);
-    }
+    const kv = (pairs) => h('dl', { class: 'kv' }, ...pairs.filter(Boolean).flatMap(([k, v]) => [h('dt', {}, k), h('dd', { title: String(v) }, v)]));
+    const nodes = [
+      h('h5', {}, 'Picture'),
+      kv([['Name', S.name], ['Position', `${S.idx + 1} / ${total}`], ['Size', `${S.w} × ${S.h} px`], ['Zoom', `${S.view.scale.toFixed(2)}×`],
+        ['Split', S.tag || 'no tag']]),
+      h('h5', {}, 'Dataset'),
+      h('div', { class: 'pbar' }, h('i', { style: `width:${pct}%` })),
+      kv([['Annotated', `${done} / ${total} (${pct.toFixed(0)}%)`], ['Remaining', total - done]]),
+      h('h5', {}, 'Annotations'),
+      kv([[env.task === 'classification' ? 'Class' : 'Drawing as', (env.task === 'classification' ? S.label : S.curClass) || '-'],
+        env.task === 'classification' ? null : ['Boxes', S.bboxes.length],
+        env.task === 'segmentation' ? ['Polygons', S.polygons.length] : null,
+        hidden ? ['Visible / hidden', `${visible} / ${hidden}`] : null,
+        isPose ? ['Keypoints', `${S.bboxes.reduce((n, b) => n + (b[5] || []).filter((pt) => pt[2]).length, 0)} placed (${(S.skeleton || { keypoints: [] }).keypoints.length} per box)`] : null]),
+    ];
     // the size of every object in this picture, in original pixels (a polygon through its bounding box)
     const sizes = [];
     for (const b of S.bboxes) sizes.push([b[4], Math.abs(b[2] - b[0]), Math.abs(b[3] - b[1]), S.hidden.has(b[4])]);
@@ -1108,13 +1128,12 @@ export function openEditor(root, instance, env) {
       if (xs.length) sizes.push([p[1], Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), S.hidden.has(p[1])]);
     }
     if (sizes.length) {
-      lines.push(sep, ' OBJECT SIZES (px, original)');
-      sizes.slice(0, 40).forEach(([cls, w, h, off], i) =>
-        lines.push(` ${String(i + 1).padStart(2)} ${cls.slice(0, 12).padEnd(12)} ${Math.round(w)} × ${Math.round(h)}` + (off ? '  (hidden)' : '')));
-      if (sizes.length > 40) lines.push(` ... ${sizes.length - 40} more`);
-      lines.push(` Smallest: ${Math.round(Math.min(...sizes.map((s) => Math.min(s[1], s[2]))))} px (shortest side)`);
+      nodes.push(h('h5', {}, 'Object sizes (px, original)'), h('div', { class: 'sizes' },
+        ...sizes.slice(0, 40).flatMap(([cls, w, hh, off], i) => [h('span', { class: off ? 'off' : '' }, `${i + 1}. ${cls}`), h('span', { class: off ? 'off' : '' }, `${Math.round(w)} × ${Math.round(hh)}`)]),
+        ...(sizes.length > 40 ? [h('span', {}, `... ${sizes.length - 40} more`), h('span')] : [])),
+      kv([['Smallest side', `${Math.round(Math.min(...sizes.map((x) => Math.min(x[1], x[2]))))} px`]]));
     }
-    info.textContent = lines.join('\n');
+    info.replaceChildren(...nodes);
   }
   function updatePanels() {
     const counts = {};
@@ -1238,7 +1257,7 @@ export function openEditor(root, instance, env) {
       S.unreviewed.add(S.name);
       clearSelection(); touch();
     },
-    async agentChanged(deleted) {                          // a run was accepted / reverted in the Review dialog
+    async agentChanged(deleted) {                          // a run was accepted / reverted in Claude's runs
       if (deleted) { try { await env_refreshList(); } catch (err) { say(err.message); } return; }
       try {
         const fresh = await api(`ws/${enc(S.instance)}`);

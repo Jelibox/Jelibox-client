@@ -9,6 +9,8 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-23
+
 ### Changed
 
 - **Roles per workspace (breaking).** Accounts get roles per workspace from the administrator (Users > Roles): annotator, reviewer, manager, combined like Discord roles. An account sees only the workspaces it has a role in; one without any role sees "no access yet". **After the update, accounts that are not administrators have no role until the administrator gives them one.** Only the administrator makes new workspaces, deletes workspaces and changes the Label Assistant mode; the server checks every call.
@@ -389,7 +391,8 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 - The redundant top-right mode and "Text: ON" badges.
 - The neon "cyber terminal" look.
 
-[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v3.2.0...HEAD
+[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/Jelibox/Jelibox-client/compare/v3.2.0...v4.0.0
 [3.2.0]: https://github.com/Jelibox/Jelibox-client/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/Jelibox/Jelibox-client/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/Jelibox/Jelibox-client/compare/v2.2.0...v3.0.0

@@ -9,12 +9,14 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
-### Added
+## [3.1.0] - 2026-12-23
 
-- **Image Classification.** The third task: press 1-9 (or click a class) to give a picture its class and move on, 0 takes it off. Add Workspace reads the class from the folders (cat/a.jpg, train/dog/b.jpg), Export Dataset writes a folder per class (YOLO-cls / ImageNet) or a CSV, Train trains a -cls model and shows top-1 / top-5 accuracy, Infer and Auto-annotate classify with the trained (or a browsed) model, Analyze counts pictures per class, and Claude can set a picture's class inside a run.
-
-### Fixed
-
+### Added
+
+- **Image Classification.** The third task: press 1-9 (or click a class) to give a picture its class and move on, 0 takes it off. Add Workspace reads the class from the folders (cat/a.jpg, train/dog/b.jpg), Export Dataset writes a folder per class (YOLO-cls / ImageNet) or a CSV, Train trains a -cls model and shows top-1 / top-5 accuracy, Infer and Auto-annotate classify with the trained (or a browsed) model, Analyze counts pictures per class, and Claude can set a picture's class inside a run.
+
+### Fixed
+
 - SAM 2 Dynamic: a saved picture became a reference of the right task again, and deleting a picture forgets it as a reference (both still used the 2.x key since 3.0.0).
 
 ## [3.0.0] - 2026-12-23
@@ -371,7 +373,8 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 - The redundant top-right mode and "Text: ON" badges.
 - The neon "cyber terminal" look.
 
-[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/Jelibox/Jelibox-client/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/Jelibox/Jelibox-client/compare/v2.2.0...v3.0.0
 [2.2.0]: https://github.com/Jelibox/Jelibox-client/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/Jelibox/Jelibox-client/compare/v2.1.0...v2.1.1

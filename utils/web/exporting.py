@@ -30,6 +30,11 @@ from .editing import EditError
 
 IMAGE_EXTS = ('.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.webp')
 DATASET_FORMATS = [("yolo", "YOLO"), ("voc", "Pascal VOC (XML)"), ("coco", "COCO")]
+CLASSIFY_FORMATS = [("folders", "Folder per class (YOLO-cls / ImageNet)"), ("csv", "CSV (filename, class)")]
+
+
+def formats_for(ws):
+    return CLASSIFY_FORMATS if ws.task == "classification" else DATASET_FORMATS
 MODEL_FORMATS = [("PyTorch (.pt, the trained file as it is)", "pt"), ("TorchScript", "torchscript"), ("ONNX", "onnx"), ("OpenVINO", "openvino"), ("TensorRT", "engine"),
                  ("CoreML", "coreml"), ("TF SavedModel", "saved_model"), ("TFLite", "tflite"), ("TFJS", "tfjs"),
                  ("Paddle", "paddle"), ("MNN", "mnn"), ("NCNN", "ncnn"), ("IMX500", "imx"), ("RKNN", "rknn"),
@@ -137,7 +142,7 @@ def dataset_info(ws):
         "workspace": ws.name,
         "formats": [{"id": k, "label": label,
                      "count": sum(1 for r in records if r["base"] in labels) if k == "yolo" else len(records)}
-                    for k, label in DATASET_FORMATS],
+                    for k, label in formats_for(ws)],
         "resize": {"modes": [{"id": m, "label": pre.RESIZE_LABELS[m], "hint": pre.RESIZE_HINTS[m]}
                              for m in ("stretch", "fit", "letterbox")], "range": list(pre.SIZE_RANGE)},
     }
@@ -208,7 +213,7 @@ def build_augment(data):
 def check_dataset_request(ws, req):
     """Validate everything before a job is started; returns the parsed pieces."""
     fmt = req.get("format")
-    if fmt not in dict(DATASET_FORMATS):
+    if fmt not in dict(formats_for(ws)):
         raise EditError("Choose a format.")
     train = _int(req.get("train_pct"), "The training share", 0, 100)
     valid = _int(req.get("valid_pct"), "The validation share", 0, 100)
@@ -221,7 +226,7 @@ def check_dataset_request(ws, req):
 
 def run_dataset_export(ws, job, req, parsed, downloads, user):
     fmt, train, valid, preprocess, config = parsed
-    label = dict(DATASET_FORMATS)[fmt]
+    label = dict(formats_for(ws))[fmt]
     augmenter = None
     note = ""
     if config is not None:
@@ -245,7 +250,12 @@ def run_dataset_export(ws, job, req, parsed, downloads, user):
     rng = random.Random(seed)
     tags = split_tags.Tags(split_tags.path_for(ws.base_dir, ws.name))      # a picture keeps its part from one export to the next
     progress = lambda done, total, text=None: job.progress(done, total, text or f"Exporting ... {done} / {total}")
-    if fmt == "yolo":                                           # read-only on the annotations: saving goes on meanwhile
+    if ws.task == "classification":
+        de.export_classes(records, ws.labels, ws.name, ws.classes.get_classes(), target, train, valid, progress,
+                          fmt == "csv", preprocess=use_pre, rng=rng, tags=tags)
+        if config is not None and config.enabled:
+            note = "Augmented copies are not made for Image Classification (Ultralytics augments a classifier while it trains)."
+    elif fmt == "yolo":                                         # read-only on the annotations: saving goes on meanwhile
         de.export_yolo(records, ws.labels, ws.name, ws.classes.get_classes(), target, train, valid, progress,
                        augment=augmenter, preprocess=use_pre, rng=rng, tags=tags)
     else:                                                       # VOC / COCO read XML: made from the task's labels

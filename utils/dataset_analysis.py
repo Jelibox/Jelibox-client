@@ -63,7 +63,7 @@ def _image_names(folder):
         return {}
 
 
-def read_label(path, image_path, classes):
+def read_label(path, image_path, classes, task=""):
     """(image width, image height, [(class, kind, x1, y1, x2, y2)]) of a YOLO label; sizes are 0 when the image cannot
     be read (then no object either: a YOLO label means nothing without the size). None when the file is unreadable."""
     from .annotation_io import image_size, parse_yolo
@@ -76,6 +76,10 @@ def read_label(path, image_path, classes):
     if not size:
         return 0, 0, []
     iw, ih = size
+    if task == "classification":                     # one class for the whole picture: one "object" of its size
+        head = text.split()
+        ok = head and head[0].isdigit() and int(head[0]) < len(classes)
+        return iw, ih, [(classes[int(head[0])], "image", 0, 0, iw, ih)] if ok else []
     boxes, polygons = parse_yolo(text, classes, iw, ih)
     objects = [(cls, "bbox", x1, y1, x2, y2) for x1, y1, x2, y2, cls in boxes]
     for pts, cls in polygons:
@@ -110,7 +114,7 @@ def analyze(workspace, instance_folders, labels_dir, classes, task="", progress_
             data.n_unmatched_xml += 1
             continue
         instance, image_path = found
-        parsed = read_label(os.path.join(labels_dir, fname), image_path, data.names)
+        parsed = read_label(os.path.join(labels_dir, fname), image_path, data.names, task)
         if parsed is None:
             continue
         data.n_xml += 1

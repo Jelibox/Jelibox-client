@@ -380,7 +380,8 @@ function addWorkspace(existing) {
       const label = { voc: 'Pascal VOC', yolo: 'YOLO', coco: 'COCO' }[sc.format];
       const found = Object.keys(sc.classes);
       const parts = [];
-      if (sc.images) parts.push(sc.format ? `${sc.images} picture(s), ${sc.annotation_files} ${label} annotation file(s), ${found.length} class(es): ${found.slice(0, 8).join(', ')}${found.length > 8 ? ' ...' : ''}` : `${sc.images} picture(s), no annotations: they are added unannotated.`);
+      if (sc.images && !sc.format && found.length) parts.push(`${sc.images} picture(s), ${found.length} class folder(s): ${found.slice(0, 8).map((c) => `${c} (${sc.classes[c]})`).join(', ')}${found.length > 8 ? ' ...' : ''}`);
+      else if (sc.images) parts.push(sc.format ? `${sc.images} picture(s), ${sc.annotation_files} ${label} annotation file(s), ${found.length} class(es): ${found.slice(0, 8).join(', ')}${found.length > 8 ? ' ...' : ''}` : `${sc.images} picture(s), no annotations: they are added unannotated.`);
       if (sc.videos) parts.push(`${sc.videos} video(s): their frames become pictures without annotations.`);
       if (sc.split_tags) parts.push(`✓ The pictures keep their split: ${sc.split_tags.train} train, ${sc.split_tags.valid} valid, ${sc.split_tags.test} test.`);
       if (sc.model) parts.push(`✓ A saved training run was found (epoch ${sc.model.epoch} of ${sc.model.epochs}). It is put in this workspace's models folder, and the Train window offers to go on from there.`);
@@ -463,7 +464,9 @@ function addWorkspace(existing) {
       h('button', { class: 'btn', onclick: () => folderInput.click() }, 'Upload a folder'),
       h('button', { class: 'btn', onclick: () => filesInput.click() }, 'Upload files or an archive (.zip .rar .7z)'),
       h('button', { class: 'btn', onclick: chooseServer }, 'Folder on the server')),
-    h('p', { class: 'muted', style: 'font-size:12px' }, 'Upload sends the pictures from this device to the server. "Folder on the server" reads a folder that is already on the computer running Jelibox. Pascal VOC, YOLO and COCO are detected by themselves.'),
+    h('p', { class: 'muted', style: 'font-size:12px' }, 'Upload sends the pictures from this device to the server. "Folder on the server" reads a folder that is already on the computer running Jelibox. ' +
+      (state.task === 'classification' ? 'Image Classification takes the class of a picture from the folder it is in (cat/a.jpg, train/dog/b.jpg: the YOLO-cls / ImageNet layout).'
+        : 'Pascal VOC, YOLO and COCO are detected by themselves.')),
     folderInput, filesInput, status, bar, classBox, videoBox, shrinkBox, splitBox,
     h('label', {}, 'File name prefix'), prefix);
   overlay = dialog(existing ? `Add a dataset to "${existing}"` : 'Add Workspace', body, true);
@@ -489,7 +492,7 @@ function workspacesView() {
   return h('div', { style: 'height:100%' },
     header('WORKSPACES',
       h('button', { class: 'task-chip', style: `--task:${(taskOf(state.task) || {}).color}`, title: 'Choose another task', onclick: () => { location.hash = ''; } }, '◂ ' + taskTitle(state.task)),
-      h('button', { class: 'btn', onclick: chooseMode }, 'Mode: ' + modeTitle()),
+      state.task === 'classification' ? null : h('button', { class: 'btn', onclick: chooseMode }, 'Mode: ' + modeTitle()),
       h('button', { class: 'btn', onclick: refresh }, 'Refresh'),
       h('button', { class: 'btn primary', onclick: () => addWorkspace(null) }, '+ Add Workspace'),
       h('button', {

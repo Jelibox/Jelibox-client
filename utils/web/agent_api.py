@@ -201,7 +201,7 @@ def routes(guard, jobs, base_dir, tokens):
     async def save(request):
         run, name, data = request.path_params["run"], request.path_params["name"], await body_of(request)
         return await call(request, lambda ws, user: AgentRuns(ws).save(
-            run, name, data.get("bboxes", []), data.get("polygons", []), data.get("note", "")), write=True)
+            run, name, data.get("bboxes", []), data.get("polygons", []), data.get("note", ""), data.get("label")), write=True)
 
     async def edits(request):
         run, data = request.path_params["run"], await body_of(request)

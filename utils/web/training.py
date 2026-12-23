@@ -79,12 +79,12 @@ class Run:
                 "best_epoch": self.best_epoch, "result": self.result, "error": self.error, "final": self.final,
                 "start_info": self.start_info, "stopping": self.stopping, "finishing": self.finishing,
                 "pausing": self.pausing, "resumed_from": self.resumed_from,
-                "seconds": round(time.time() - self.started, 1), "total_epochs": self.total_epochs}
+                "seconds": round(time.time() - self.started, 1), "total_epochs": self.total_epochs, "task": self.task}
 
 
 def _model_task(ws):
     """Ultralytics' kind of model for the task of a workspace."""
-    return "seg" if ws.task == "segmentation" else "detect"
+    return {"segmentation": "seg", "classification": "classify"}.get(ws.task, "detect")
 
 
 class TrainingManager:
@@ -242,7 +242,7 @@ class TrainingManager:
             raise EditError(different)
         batch = exporting._int(req.get("batch", info.get("batch") or 16), "Batch size", 1, 128)
         folders = [wm.instance_path(i) for i in wm.list_workspaces().get(ws.name, [])]
-        job = build_yolo_job(images_folders=folders, labels_folder=ws.labels, classes=classes,
+        job = build_yolo_job(task=_model_task(ws), images_folders=folders, labels_folder=ws.labels, classes=classes,
                              init_weights=run_state.resume_path(run_dir), imgsz=int(state["imgsz"]), epochs=int(state["epochs"]),
                              batch=batch, lr=0.001, freeze=0, weight_decay=0.0005, val_fraction=0.2, test_fraction=0.0,
                              shuffle=False, split_seed=None, background=bool(state.get("background")), out_dir=run_dir,
@@ -310,7 +310,7 @@ class TrainingManager:
         config = exporting.build_augment(req.get("augment"))
         counts = workspace_counts.get_or_empty(ws.name, ws.task)
         run_dir = os.path.join(model_folder, "yolo_run")
-        job = build_yolo_job(images_folders=folders, labels_folder=ws.labels, classes=ws.classes.get_classes(),
+        job = build_yolo_job(task=_model_task(ws), images_folders=folders, labels_folder=ws.labels, classes=ws.classes.get_classes(),
                              init_weights=model_path if resume else base, imgsz=size, epochs=epochs, batch=batch, lr=lr,
                              freeze=freeze, weight_decay=weight_decay, val_fraction=0.2, test_fraction=0.0,
                              shuffle=False, split_seed=None,
@@ -535,11 +535,16 @@ class TrainingManager:
             select_trained_model(run.workspace)
         shown = os.path.relpath(installed, self.base_dir).replace("\\", "/") if installed else ""
         r = run.result
+        score = ((lambda x: f"top-1 accuracy {(x.get('map50') or 0) * 100:.1f}%, top-5 {(x.get('map5095') or 0) * 100:.1f}%")
+                 if run.task == "classify" else
+                 (lambda x: f"mAP50 {x.get('map50') or 0:.3f}, mAP50-95 {x.get('map5095') or 0:.3f}"))
         use = (f"Saved as {shown} and selected as My trained model. YOLO-World mode uses it: choose that mode on the "
                f"workspace page, then press G.")
+        if run.task == "classify":
+            use = f"Saved as {shown}. The Label Assistant uses it: press G in the editor, or Auto-annotate all."
         if r and r.get("test_map50") is not None:
-            use = (f"Test ({r.get('test_images')} pictures never used in training): mAP50 {r['test_map50']:.3f}, "
-                   f"mAP50-95 {r.get('test_map5095') or 0:.3f}.\n" + use)
+            use = (f"Test ({r.get('test_images')} pictures never used in training): "
+                   f"{score({'map50': r['test_map50'], 'map5095': r.get('test_map5095')})}.\n" + use)
         state = run_state.read(run.run_dir) or {}
         if r and r.get("paused"):
             return {"kind": "warn", "title": "Paused - it can go on later", "installed": "",
@@ -553,12 +558,11 @@ class TrainingManager:
             return {"kind": "error", "title": "Training failed", "text": run.error + go_on, "installed": ""}
         if installed and r and run.finishing and not run.stopping:
             return {"kind": "ok", "title": "Finished early", "installed": shown,
-                    "text": f"Stopped during epoch {r['epochs_run']}, then evaluated. Best epoch {r['best_epoch']}; last epoch: mAP50 "
-                            f"{r.get('map50') or 0:.3f}, mAP50-95 {r.get('map5095') or 0:.3f}.\n" + use}
+                    "text": f"Stopped during epoch {r['epochs_run']}, then evaluated. Best epoch {r['best_epoch']}; last epoch: "
+                            f"{score(r)}.\n" + use}
         if installed and r and not r.get("stopped"):
             return {"kind": "ok", "title": "Training finished", "installed": shown,
-                    "text": f"Best epoch {r['best_epoch']}: mAP50 {r.get('map50') or 0:.3f}, mAP50-95 {r.get('map5095') or 0:.3f} "
-                            f"(of the last epoch).\n" + use}
+                    "text": f"Best epoch {r['best_epoch']}: {score(r)} (of the last epoch).\n" + use}
         if installed:
             return {"kind": "warn", "title": "Stopped - the best model so far was kept", "installed": shown, "text": use}
         if run.stopping:

@@ -37,7 +37,7 @@ from .workspace_manager import (
     DATASETS_ROOT, CONFIGS_ROOT, BASE_DIR, IMAGE_EXTENSIONS,
     next_instance_name, existing_classes_for_workspace, list_workspaces,
 )
-from .annotation_io import write_label
+from .annotation_io import write_class, write_label
 
 CLASS_LIST_FILENAMES = {"classes.txt", "obj.names"}
 VIDEO_EXTENSIONS = (".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg")
@@ -243,6 +243,7 @@ def scan_dataset_folder(root_folder, extra_folders=(), progress=None):
     duplicates = 0
     videos = []
     folder_tags, manifest = {}, None            # train / valid / test: from the folder names, and from jelibox_splits.json
+    class_folders = {}                          # Image Classification: the class a picture's folder names (cat/a.jpg)
 
     seen = 0
     for root, path in ((root, p) for root in (root_folder, *extra_folders) for p in _walk_files(root)):
@@ -260,6 +261,9 @@ def scan_dataset_folder(root_folder, extra_folders=(), progress=None):
             part = split_tags.tag_from_path(os.path.relpath(path, root))
             if part:
                 folder_tags[base] = part
+            named = class_from_path(os.path.relpath(path, root))
+            if named:
+                class_folders[base] = named
         elif ext in VIDEO_EXTENSIONS:
             videos.append(path)
         elif ext == ".xml":
@@ -281,8 +285,41 @@ def scan_dataset_folder(root_folder, extra_folders=(), progress=None):
         "images": images, "voc": voc, "yolo": yolo, "coco": coco,
         "yolo_classes_file": yolo_classes_file, "duplicates": duplicates, "videos": sorted(videos),
         "model_folders": model_bundle.find([root_folder, *extra_folders]),
-        "folder_tags": folder_tags, "split_manifest": manifest,
+        "folder_tags": folder_tags, "split_manifest": manifest, "class_folders": class_folders,
     }
+
+
+NOT_A_CLASS = {"images", "imgs", "pictures", "photos", "data", "dataset"}
+
+
+def class_from_path(relative_path):
+    """The class a folder gives a picture for Image Classification (ImageNet / YOLO-cls layout: 'train/cat/a.jpg' ->
+    cat, 'dog/b.jpg' -> dog): the nearest folder that is not a split (train / valid / test) or a generic name like
+    images. None for a picture straight in the chosen folder."""
+    parts = os.path.normpath(relative_path).replace("\\", "/").split("/")[:-1]
+    for part in reversed(parts):
+        low = part.strip().lower()
+        if low and low not in split_tags._NAMES and low not in NOT_A_CLASS:
+            return part.strip()
+    return None
+
+
+def import_classes(scan, labels_dir, class_order, rename_map, locked, skipped):
+    """Image Classification labels from the folder names (written with the workspace's class numbers). Returns the class
+    list (new classes added, in name order, unless the workspace is locked) and how many pictures got a class."""
+    found = sorted({c for c in scan["class_folders"].values()}, key=str.lower)
+    if not locked:
+        class_order += [c for c in found if c not in class_order]
+    annotated = 0
+    for base, cls in scan["class_folders"].items():
+        if base not in scan["images"]:
+            continue
+        if cls not in class_order:
+            skipped[cls] = skipped.get(cls, 0) + 1
+            continue
+        write_class(labels_dir, rename_map.get(base, base) + os.path.splitext(scan["images"][base])[1], cls, class_order)
+        annotated += 1
+    return class_order, annotated
 
 
 # ============================================================
@@ -912,7 +949,8 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
     if scan["model_folders"] and not classes and not existing_classes_for_workspace(workspace_name, task):
         classes = list(scan["model_folders"][0][1].get("classes") or []) or classes    # the saved run knows the class order
 
-    fmt = detect_dataset_format(scan)  # raises on conflicting formats
+    # Image Classification takes the class from the folders; box files in the folder are not read
+    fmt = None if task == tasks.CLASSIFICATION else detect_dataset_format(scan)  # raises on conflicting formats
     rename_map = build_rename_map(scan["images"].keys(), prefix)
 
     check_room_for_pictures(scan["images"].values(), DATASETS_ROOT, shrink)       # before an empty instance folder is made
@@ -992,7 +1030,9 @@ def import_dataset(source_folder, workspace_name, prefix=None, progress_cb=None,
     skipped = {}
     annotated = 0
 
-    if fmt == "voc":
+    if task == tasks.CLASSIFICATION:
+        class_order, annotated = import_classes(scan, labels_dir, class_order, rename_map, locked, skipped)
+    elif fmt == "voc":
         class_order, annotated, done = _import_voc_annotations(
             scan, task, labels_dir, class_order, rename_map, progress_cb, done, total, locked, skipped, scales)
     elif fmt == "yolo":

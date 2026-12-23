@@ -88,6 +88,8 @@ class Ctx:
         self.cfg = wcfg.get_assistant(ws.name, ws.task)
         self.mode = mode or assistant_modes.get_mode(ws.task)
         self.provider = assistant_modes.provider_for(self.mode, self.cfg["provider"])
+        if ws.task == "classification":                  # one mode only: a classification model (own or browsed)
+            self.mode, self.provider = "classify", wcfg.PROVIDER_CUSTOM
         self.classes = ws.classes.get_classes()
         self.own_model = os.path.join(ws.models, "modelAssistant.pt")
 
@@ -348,6 +350,97 @@ def infer_one(ctx, name, bboxes, polygons, polygon=False, status=None):
             "skipped": skipped, "added": len(kept), "message": message}
 
 
+# ------------------------------------------------------------------ Image Classification
+def classifier(ctx, status=None):
+    """predict(bgr) -> (workspace class or None, confidence) with the workspace's own classification model or the
+    browsed one. A trained classifier's class numbers follow its folder names (alphabetical), so it maps by NAME."""
+    try:
+        from ultralytics import YOLO
+    except Exception as exc:
+        raise AssistantError(f"ultralytics is not installed ({exc}).") from exc
+    chosen = ctx.cfg["custom_model"]
+    file = ctx.custom_model_file()
+    if not file:
+        raise AssistantError(f"The model was not found:\n{chosen['path']}" if chosen["path"]
+                             else "This workspace has no trained classification model yet. Train one first (the Train button).")
+    if status:
+        status("Loading the model ...")
+    model = YOLO(file)
+    if getattr(model, "task", "classify") != "classify":
+        raise AssistantError("That model is not a classification model (its task is "
+                             f"{getattr(model, 'task', '?')}). Train one here or choose a -cls model.")
+    names = {int(k): str(v) for k, v in dict(model.names).items()}
+    mapping = ap.map_head_classes(list(names.values()), chosen["class_map"] if chosen["path"] else {}, ctx.classes)
+    if not any(mapping.values()):
+        raise AssistantError("None of the model's classes (" + ", ".join(names.values()) + ") is a class of this "
+                             "workspace. Open Label Assistant and map them.")
+
+    def predict(bgr):
+        import torch
+        with torch.no_grad():
+            probs = model.predict(bgr, verbose=False)[0].probs
+        idx = int(probs.top1)
+        return mapping.get(names.get(idx)), float(probs.top1conf)
+    return predict
+
+
+def classify_one(ctx, name, status=None):
+    """The class the model gives one picture (not saved: the page shows it and saves it like a click)."""
+    image = read_bgr(ctx.ws.path(name))
+    if image is None:
+        raise AssistantError(f"Could not read the picture {name}.")
+    predict = classifier(ctx, status)
+    try:
+        cls, conf = predict(image)
+    finally:
+        _cleanup()
+    sure = cls is not None and conf >= ctx.cfg["confidence"]
+    return {"label": cls if sure else None, "conf": round(conf, 3),
+            "message": (f"{cls} ({conf:.0%})" if sure else
+                        f"Not sure: {cls or 'an unmapped class'} at {conf:.0%}, under the {ctx.cfg['confidence']:.0%} threshold.")}
+
+
+def classify_all(ctx, job, only_unlabeled=True):
+    """Auto-annotate all for Image Classification: every picture (or only those without a class) gets the model's
+    class when it is sure enough. Saves as it goes; `job.cancelled()` stops before the next picture."""
+    import time
+    ws, start = ctx.ws, time.time()
+    predict = classifier(ctx, lambda text: job.progress(text=text))
+    names = ws.images()
+    done = annotated = skipped = unsure = 0
+    failed = []
+    cancelled = False
+    try:
+        for i, name in enumerate(names):
+            if job.cancelled():
+                cancelled = True
+                break
+            job.progress(i, len(names), f"{name}   ({annotated} classified)")
+            if only_unlabeled and aio.read_class(ws.labels, name, ctx.classes):
+                skipped += 1
+                continue
+            image = read_bgr(ws.path(name))
+            if image is None:
+                failed.append([name, "cannot be read"])
+                continue
+            cls, conf = predict(image)
+            done += 1
+            if cls is None or conf < ctx.cfg["confidence"]:
+                unsure += 1
+                continue
+            with ws.lock:
+                aio.write_class(ws.labels, name, cls, ctx.classes)
+            annotated += 1
+    finally:
+        _cleanup()
+    summary = (f"{annotated} picture(s) classified, {unsure} left alone (not sure enough)"
+               + (f", {skipped} already had a class" if skipped else "") + (", stopped" if cancelled else "") + ".")
+    return {"total": len(names), "processed": done, "annotated": annotated, "added": annotated,
+            "skipped_labeled": skipped, "no_detection": unsure, "saved_empty": 0,
+            "failed": failed[:50], "failed_count": len(failed), "cancelled": cancelled,
+            "seconds": round(time.time() - start, 1), "summary": summary}
+
+
 # ------------------------------------------------------------------ Auto-annotate all
 def autoannotate(ctx, job, only_unlabeled=True, polygon=False):
     """Label every picture of the dataset on the server (the desktop's "Auto-annotate all"). Saves each picture as it
@@ -390,7 +483,8 @@ def settings_payload(ws):
     from .. import sam2_dynamic as sd
     cfg = ctx.cfg
     out = {
-        "mode": ctx.mode, "title": assistant_modes.title(ctx.mode), "provider": ctx.provider, "classes": ctx.classes,
+        "mode": ctx.mode, "provider": ctx.provider, "classes": ctx.classes,
+        "title": "Your classification model" if ctx.mode == "classify" else assistant_modes.title(ctx.mode),
         "confidence": cfg["confidence"], "yolo_world": cfg["yolo_world"], "yoloe": cfg["yoloe"], "custom_model": cfg["custom_model"],
         "locate_anything": cfg["locate_anything"], "custom_head": cfg["custom_head"], "sam2_dynamic": cfg["sam2_dynamic"],
         "batch": cfg["batch"],
@@ -554,6 +648,16 @@ def save_settings(ws, data):
             raise EditError("Choose an image size from the list.")
         cfg["sam2_dynamic"].update(model=data["model"], imgsz=size, max_references=refs, min_score=score)
         cfg["provider"] = wcfg.PROVIDER_SAM2
+    elif section == "classify":
+        path = str(data.get("model_path") or "").strip()
+        if path:
+            full = _resolve(ws.base_dir, path)
+            if not os.path.isfile(full):
+                raise EditError("That model file does not exist.")
+        cfg["custom_model"]["path"] = _resolve(ws.base_dir, path) if path else ""
+        cfg["custom_model"]["class_map"] = _class_map(data.get("model_class_map"), classes) if path else {}
+        cfg["confidence"] = _conf(data.get("confidence"), cfg["confidence"])
+        cfg["provider"] = wcfg.PROVIDER_CUSTOM
     elif section == "batch":
         cfg["batch"]["only_unlabeled"] = bool(data.get("only_unlabeled"))
     else:

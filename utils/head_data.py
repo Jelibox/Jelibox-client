@@ -74,6 +74,8 @@ def read_label_rows(path):
         elif len(vals) >= 6 and len(vals) % 2 == 0:
             xs, ys = vals[0::2], vals[1::2]
             cx, cy, w, h = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(xs) - min(xs), max(ys) - min(ys)
+        elif not vals:                                   # Image Classification: the class of the whole picture
+            cx, cy, w, h = 0.5, 0.5, 1.0, 1.0
         else:
             continue
         if w > 0 and h > 0:

@@ -202,11 +202,16 @@ def summarize(folder, workspace=None, progress=None, extra_folders=(), task=None
         return {"error": None, "images": 0, "videos": 0, "duplicates": 0, "format": None, "annotation_files": 0, "classes": {},
                 "yolo_unnamed": False, "video_frames": 0, "locked_classes": wm.existing_classes_for_workspace(workspace, task or tasks.DEFAULT),
                 "skipped_classes": [], "model": model}
-    try:
-        fmt = di.detect_dataset_format(scan) if n_images else None
-    except ValueError as exc:
-        return {"error": str(exc)}
-    found = di.scan_classes(scan, fmt, progress) if fmt else {}
+    if task == tasks.CLASSIFICATION:                       # the class of a picture is the folder it is in
+        fmt, found = None, {}
+        for cls in scan["class_folders"].values():
+            found[cls] = found.get(cls, 0) + 1
+    else:
+        try:
+            fmt = di.detect_dataset_format(scan) if n_images else None
+        except ValueError as exc:
+            return {"error": str(exc)}
+        found = di.scan_classes(scan, fmt, progress) if fmt else {}
     out = {
         "error": None, "images": n_images, "videos": n_videos, "duplicates": scan["duplicates"], "format": fmt,
         "annotation_files": len(scan[fmt]) if fmt else 0, "classes": found,

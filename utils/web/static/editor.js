@@ -17,7 +17,7 @@ const enc = encodeURIComponent;
 export function openEditor(root, instance, env) {
   const S = {
     instance, images: [], annotated: new Set(), classes: [], idx: 0, name: null, img: null, imgVersion: 1,
-    w: 0, h: 0, version: '0', bboxes: [], polygons: [], masks: [],
+    w: 0, h: 0, version: '0', bboxes: [], polygons: [], masks: [], label: null,   // label: Image Classification's class
     curClass: null, mode: env.task === 'segmentation' ? 'polygon' : 'bbox', force: false, maskMode: false,
     selBox: null, selBoxes: new Set(), selPoly: null, selPt: null, preview: [], maskPts: [],
     hidden: new Set(), showText: true, undo: [], redo: [], prev: null, unreviewed: new Set(),
@@ -45,7 +45,7 @@ export function openEditor(root, instance, env) {
   const bUndo = hb('Undo', () => undo(), { title: 'Ctrl+Z' });
   const bRedo = hb('Redo', () => redo(), { title: 'Ctrl+Y or Ctrl+Shift+Z' });
   const bMode = hb('Mode', () => toggleMode(), { title: 'Switch between box and polygon (M)' });
-  bMode.hidden = env.task === 'detection';                 // Object Detection keeps boxes only: polygons are segmentation
+  bMode.hidden = env.task === 'detection' || env.task === 'classification';                 // Object Detection keeps boxes only: polygons are segmentation
   const bMask = hb('ZeroFill: OFF', () => toggleMask(), { title: 'Black out regions of the picture (written to the file when you leave it)' });
   const bClaude = hb('Claude', () => openChat(ed), { title: 'Ask Claude to annotate or check this dataset (runs the Claude Code that is signed in on the server)' });
   // locked while Claude Code is not installed / not signed in on the server
@@ -117,7 +117,7 @@ export function openEditor(root, instance, env) {
   // ================================================================== small helpers
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const colorOf = (cls) => (S.classes.find((c) => c.name === cls) || S.classes[0] || { color: '#e5566d' }).color;
-  const snap = () => JSON.stringify({ b: S.bboxes, p: S.polygons, m: S.masks });
+  const snap = () => JSON.stringify({ b: S.bboxes, p: S.polygons, m: S.masks, l: S.label });
   const inField = (e) => /^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || '');
   const modalOpen = () => !!document.querySelector('.overlay');
   const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
@@ -136,7 +136,7 @@ export function openEditor(root, instance, env) {
   }
   function restore(text) {
     const o = JSON.parse(text);
-    S.bboxes = o.b; S.polygons = o.p; S.masks = o.m;
+    S.bboxes = o.b; S.polygons = o.p; S.masks = o.m; S.label = o.l || null;
     clearSelection(); S.preview = []; S.maskPts = [];
     touch(false);
   }
@@ -154,7 +154,7 @@ export function openEditor(root, instance, env) {
   }
 
   function payload(force = false) {
-    return { bboxes: S.bboxes, polygons: S.polygons, masks: S.masks, version: S.version, force, reviewed: !S.unreviewed.has(S.name) };
+    return { bboxes: S.bboxes, polygons: S.polygons, masks: S.masks, label: S.label, version: S.version, force, reviewed: !S.unreviewed.has(S.name) };
   }
 
   // Saves the open picture. `always` writes even when nothing changed and the picture was already saved once
@@ -167,6 +167,7 @@ export function openEditor(root, instance, env) {
   async function doSave(always) {
     if (!S.name || S.closed) return true;
     if (!S.dirty && !always) return true;
+    if (!S.dirty && env.task === 'classification') return true;   // leaving a picture without a class does not mark it
     if (!S.dirty && S.noMark === S.name) return true;      // an agent's annotations were reverted: leaving must not mark it as done
     if (!S.dirty && S.annotated.has(S.name) && !S.masks.length) return true;
     clearTimeout(S.timer);
@@ -232,7 +233,7 @@ export function openEditor(root, instance, env) {
 
   async function reloadAnnotations() {
     const a = await api(`ws/${enc(S.instance)}/annotations/${enc(S.name)}`);
-    S.bboxes = a.bboxes; S.polygons = a.polygons; S.version = a.version; S.masks = [];
+    S.bboxes = a.bboxes; S.polygons = a.polygons; S.version = a.version; S.masks = []; S.label = a.label || null;
     S.undo = []; S.redo = []; clearSelection(); S.preview = []; S.maskPts = [];
     redraw(); updatePanels();
   }
@@ -245,7 +246,7 @@ export function openEditor(root, instance, env) {
       const [a, im] = await Promise.all([api(`ws/${enc(S.instance)}/annotations/${enc(name)}`), loadImg(imageUrl(name))]);
       if (gen !== S.gen) return;
       S.idx = i; S.name = name; S.img = im; S.w = a.width; S.h = a.height;
-      S.bboxes = a.bboxes; S.polygons = a.polygons; S.version = a.version; S.masks = []; S.tag = a.tag || null;
+      S.bboxes = a.bboxes; S.polygons = a.polygons; S.version = a.version; S.masks = []; S.tag = a.tag || null; S.label = a.label || null;
       S.undo = []; S.redo = []; clearSelection(); S.preview = []; S.maskPts = []; S.dirty = false; S.saveState = 'idle'; S.noMark = null;
       try { localStorage.setItem('jelibox-last-' + S.instance, name); } catch (e) { /* private mode */ }
       fit(); renderImages(); renderTags(); renderAgent(); updatePanels();
@@ -426,6 +427,14 @@ export function openEditor(root, instance, env) {
 
     ctx.fillStyle = '#000';                                // ZeroFill regions waiting to be written
     for (const region of S.masks) { path(region); ctx.fill(); }
+    if (env.task === 'classification') {                                           // Image Classification: the picture's class as a banner
+      const text = S.label || 'No class yet - press 1-9 or click a class';
+      ctx.font = 'bold 20px system-ui, sans-serif';
+      const tw = ctx.measureText(text).width;
+      ctx.fillStyle = S.label ? colorOf(S.label) : 'rgba(0,0,0,.6)';
+      ctx.fillRect(v.ox + 10, v.oy + 10, tw + 28, 40);
+      ctx.fillStyle = '#fff'; ctx.fillText(text, v.ox + 24, v.oy + 37);
+    }
 
     S.polygons.forEach((poly, i) => {
       if (S.hidden.has(poly[1])) return;
@@ -568,6 +577,7 @@ export function openEditor(root, instance, env) {
     canvas.setPointerCapture(e.pointerId);
 
     if (S.maskMode) { addPoint(S.maskPts, p, finishMask); return; }
+    if (env.task === 'classification') return;                                     // one class for the whole picture: nothing to draw
     if (S.mode === 'polygon') { polygonDown(p); return; }
 
     // box mode
@@ -760,7 +770,16 @@ export function openEditor(root, instance, env) {
   function toggleForce() { S.force = !S.force; updateStatus(); redraw(); }
   function selectClass(i) {
     if (i < 0 || i >= S.classes.length) return;
-    S.curClass = S.classes[i].name; renderClasses(); updateInfo();
+    S.curClass = S.classes[i].name;
+    if (env.task === 'classification') { setLabel(S.curClass, true); return; }
+    renderClasses(); updateInfo();
+  }
+  // Image Classification: give the open picture its class (null = none), save, and move to the next one when asked.
+  function setLabel(cls, advance) {
+    if (!S.name) return;
+    pushUndo(); S.label = cls; touch();
+    renderClasses(); updateInfo();
+    if (advance && cls && S.idx < S.images.length - 1) setTimeout(() => step(1), 150);
   }
 
   // ================================================================== classes
@@ -805,7 +824,7 @@ export function openEditor(root, instance, env) {
   // ================================================================== panels
   function renderClasses() {
     classList.replaceChildren(...S.classes.map((c, i) => h('div', {
-      class: 'ed-class' + (c.name === S.curClass ? ' on' : ''), onclick: () => selectClass(i), title: `Press ${i + 1}`,
+      class: 'ed-class' + ((env.task === 'classification' ? c.name === S.label : c.name === S.curClass) ? ' on' : ''), onclick: () => selectClass(i), title: `Press ${i + 1}`,
     }, h('i', { style: `background:${c.color}` }), h('span', {}, `${i + 1}. ${c.name}`))));
   }
   function renderVisibility() {
@@ -848,7 +867,8 @@ export function openEditor(root, instance, env) {
     if (on) on.scrollIntoView({ block: 'nearest' });
   }
   function updateStatus() {
-    modeBadge.textContent = S.maskMode ? '⬛ ZEROFILL' : S.mode === 'polygon' ? '◆ POLYGON MODE' : '▭ BBOX MODE';
+    modeBadge.textContent = S.maskMode ? '⬛ ZEROFILL' : env.task === 'classification' ? '▣ CLASS: 1-9 GIVE IT, 0 TAKES IT OFF'
+      : S.mode === 'polygon' ? '◆ POLYGON MODE' : '▭ BBOX MODE';
     modeBadge.className = 'ed-badge' + (S.mode === 'polygon' || S.maskMode ? ' amber' : '');
     forceLabel.textContent = S.force ? 'Force: ON' : 'Force: OFF';
     forceLabel.className = 'ed-force' + (S.force ? ' on' : '');
@@ -867,7 +887,7 @@ export function openEditor(root, instance, env) {
     for (const p of S.polygons) (S.hidden.has(p[1]) ? hidden++ : visible++);
     const lines = [sep, ` IMAGE ${S.idx + 1} / ${total}`, ` ${S.name}`, ` ${S.w}×${S.h} px   Scale: ${S.view.scale.toFixed(2)}×`, sep,
       ' DATASET PROGRESS', ` ${done} / ${total} annotated (${total ? (100 * done / total).toFixed(1) : 0}%)`, ` ${total - done} remaining`, sep,
-      ` SPLIT  ${S.tag || 'no tag'}`, ` CLASS  ${S.curClass || '-'}  (${S.classes.length} in all)`, ' ANNOTATIONS',
+      ` SPLIT  ${S.tag || 'no tag'}`, ` CLASS  ${(env.task === 'classification' ? S.label : S.curClass) || '-'}  (${S.classes.length} in all)`, ' ANNOTATIONS',
       ` Total:    ${S.bboxes.length + S.polygons.length}`, `    BBoxes:  ${S.bboxes.length}`, `    Polygon: ${S.polygons.length}`,
       ` Visible:  ${visible}` + (hidden ? `   Hidden: ${hidden}` : ''), ` Mode:     ${S.mode.toUpperCase()}`];
     // the size of every object in this picture, in original pixels (a polygon through its bounding box)
@@ -890,6 +910,8 @@ export function openEditor(root, instance, env) {
     const counts = {};
     for (const b of S.bboxes) counts[b[4]] = (counts[b[4]] || 0) + 1;
     for (const p of S.polygons) counts[p[1]] = (counts[p[1]] || 0) + 1;
+    if (S.label) counts[S.label] = 1;
+    if (env.task === 'classification') renderClasses();          // the picture's class is the highlighted one
     visList.querySelectorAll('[data-count]').forEach((el) => { el.textContent = counts[el.dataset.count] || 0; });
     updateStatus(); updateInfo();
   }
@@ -917,6 +939,7 @@ export function openEditor(root, instance, env) {
     else if (key === 'Enter') { if (S.maskMode) { if (S.maskPts.length) finishMask(); } else if (S.mode === 'polygon' && S.preview.length) finishPolygon(); }
     else if (key === 'Escape') escape();
     else if (/^[1-9]$/.test(key)) selectClass(Number(key) - 1);
+    else if (key === '0' && env.task === 'classification') setLabel(null, false);
   }
   function escape() {
     if (S.maskMode) { if (S.maskPts.length) { S.maskPts = []; redraw(); } else toggleMask(); return; }
@@ -935,6 +958,7 @@ export function openEditor(root, instance, env) {
     name: () => S.name,
     annotations: () => ({ bboxes: S.bboxes, polygons: S.polygons }),
     polygon: () => S.mode === 'polygon',
+    setLabel: (cls, advance) => setLabel(cls, advance),
     saveNow: () => saveNow(),
     apply(result) {                                        // new annotations from Infer: undoable, not yet reviewed
       toast(result.message);

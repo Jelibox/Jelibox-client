@@ -105,6 +105,8 @@ def routes(guard, jobs, base_dir):
         except ValueError as exc:
             return fail(str(exc))
         name = kept.workspace
+        if kept.data.task == tasks.CLASSIFICATION:
+            return fail("Image Classification has no objects to remove: a small picture is still one picture.", 409)
         info = process_guard.running_training(base_dir)
         if info and info.get("workspace") == name:
             return fail("A training is running in this workspace. Stop it first.", 409)

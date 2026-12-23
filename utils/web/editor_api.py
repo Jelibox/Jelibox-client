@@ -57,8 +57,8 @@ def routes(guard, base_dir):
         return await run(request, lambda ws: ws.save(
             name, data.get("bboxes", []), data.get("polygons", []), data.get("masks"), data.get("version"),
             bool(data.get("force")),
-            on_saved=(lambda path, boxes, polys: assistant.sam_store(ws.name).remember(path, boxes, polys))
-            if reviewed else None))
+            on_saved=(lambda path, boxes, polys: assistant.sam_store(assistant.store_key(ws)).remember(path, boxes, polys))
+            if reviewed and ws.task != "classification" else None, label=data.get("label")))
 
     async def by_class(request):
         return await run(request, lambda ws: {"classes": ws.pictures_by_class()})
@@ -69,7 +69,8 @@ def routes(guard, base_dir):
         def work(ws):
             path = ws.path(name)
             ws.delete_image(name)
-            assistant.forget_references(ws.name, path)
+            for task in ("detection", "segmentation"):        # the picture is gone from every task of the workspace
+                assistant.forget_references(f"{ws.name}@{task}", path)
             return {"ok": True, "images": ws.images(), "annotated": ws.annotated()}
         return await run(request, work)
 

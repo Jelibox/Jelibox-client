@@ -68,6 +68,56 @@ def labels_to_voc(records, labels_dir, classes, out_dir):
     return out_dir
 
 
+def export_classes(records, labels_dir, workspace, classes, target, train_pct, valid_pct, progress_cb=None, csv=False,
+                   preprocess=None, rng=random, tags=None):
+    """Image Classification export. Folders (YOLO-cls / ImageNet): <target>/<train|valid|test>/<class>/<picture>, every
+    class folder in every part. CSV: <target>/<train|valid|test>/<picture> + <target>/labels.csv (filename,class,split).
+    Only pictures that have a class are exported."""
+    from .annotation_io import read_class
+    labelled = []
+    for r in records:
+        cls = read_class(labels_dir, r['filename'], list(classes))
+        if cls:
+            labelled.append((r, cls))
+    if not labelled:
+        raise ValueError(f'No picture of workspace {workspace} has a class yet')
+    if tags is not None:
+        parts = split_tags.partition(labelled, lambda item: item[0]['filename'], tags, train_pct, valid_pct, rng)
+    else:
+        rng.shuffle(labelled)
+        n_train = int(round(len(labelled) * train_pct / 100.0))
+        n_valid = min(int(round(len(labelled) * valid_pct / 100.0)), len(labelled) - n_train)
+        parts = (labelled[:n_train], labelled[n_train:n_train + n_valid], labelled[n_train + n_valid:])
+    rows, done = [], 0
+    exported = {'train': [], 'valid': [], 'test': []}
+    for split, items in zip(('train', 'valid', 'test'), parts):
+        if not csv:
+            for name in classes:
+                os.makedirs(os.path.join(target, split, name), exist_ok=True)
+        for record, cls in items:
+            folder = os.path.join(target, split) if csv else os.path.join(target, split, cls)
+            os.makedirs(folder, exist_ok=True)
+            pre_img, _tf = preprocess.original(record['source']) if preprocess else (None, None)
+            destination = os.path.join(folder, record['filename'])
+            if pre_img is not None:
+                write_image(destination, pre_img)
+            else:
+                shutil.copy2(record['source'], destination)
+            rows.append((f"{split}/{record['filename']}", cls, split))
+            exported[split].append(record['filename'])
+            done += 1
+            if progress_cb:
+                progress_cb(done, len(labelled), f'Exporting... {done}/{len(labelled)}')
+    if csv:
+        import csv as csv_module
+        with open(os.path.join(target, 'labels.csv'), 'w', newline='', encoding='utf-8') as f:
+            writer = csv_module.writer(f)
+            writer.writerow(['filename', 'class', 'split'])
+            writer.writerows(rows)
+    _save_manifest(target, workspace, exported)
+    return target
+
+
 def read_coco_annotations(xml_path, image_width, image_height, categories):
     """Convert Jelibox VOC objects into COCO annotation dictionaries."""
     annotations = []

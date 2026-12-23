@@ -204,12 +204,16 @@ class Workspace:
     def load(self, name):
         path = self.path(name)
         width, height = image_size(path)
+        label = None
         try:
-            boxes, polygons = aio.read_label(self.labels, name, self.classes.get_classes(), width, height) or ([], [])
+            if self.task == tasks.CLASSIFICATION:
+                boxes, polygons, label = [], [], aio.read_class(self.labels, name, self.classes.get_classes())
+            else:
+                boxes, polygons = aio.read_label(self.labels, name, self.classes.get_classes(), width, height) or ([], [])
         except (OSError, UnicodeDecodeError):
             raise EditError("The annotation file of this picture is damaged.")
         return {"name": name, "width": width, "height": height, "version": self.version(name),
-                "tag": self.tags.tag_of(name),
+                "tag": self.tags.tag_of(name), "label": label or None,
                 "bboxes": [list(b) for b in boxes],
                 "polygons": [[[list(p) for p in pts], cls] for pts, cls in polygons]}
 
@@ -275,7 +279,7 @@ class Workspace:
         buf.tofile(tmp)
         os.replace(tmp, path)
 
-    def save(self, name, bboxes, polygons, masks=None, version=None, force=False, on_saved=None):
+    def save(self, name, bboxes, polygons, masks=None, version=None, force=False, on_saved=None, label=None):
         """Write the picture's label for this task (and burn ZeroFill regions into the picture). Raises Conflict when
         `version` is not the current one and `force` is off. `on_saved(path, bboxes, polygons)` gets the cleaned lists
         once they are written (SAM 2 Dynamic learns from them)."""
@@ -284,11 +288,19 @@ class Workspace:
             if version is not None and not force and str(version) != self.version(name):
                 raise Conflict("This picture was changed by someone else since you opened it.")
             width, height = image_size(path)
-            boxes, polygons = self.clean(bboxes, polygons, width, height)
+            if self.task == tasks.CLASSIFICATION:                   # one class for the whole picture, no shapes
+                boxes, polygons = [], []
+                if label not in (None, "") and label not in self.classes.get_classes():
+                    raise EditError(f"Unknown class: {str(label)[:40]!r}. Reload the page: the classes changed.")
+            else:
+                boxes, polygons = self.clean(bboxes, polygons, width, height)
             regions = self.clean_masks(masks, width, height)
             if regions:
                 self.burn_masks(name, regions)
-            aio.write_label(self.labels, name, self.task, width, height, boxes, polygons, self.classes.get_classes())
+            if self.task == tasks.CLASSIFICATION:
+                aio.write_class(self.labels, name, label, self.classes.get_classes())
+            else:
+                aio.write_label(self.labels, name, self.task, width, height, boxes, polygons, self.classes.get_classes())
             if on_saved:
                 on_saved(path, boxes, polygons)
             return {"version": self.version(name), "masks": len(regions), "annotated": len(self.annotated()),

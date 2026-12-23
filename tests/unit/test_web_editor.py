@@ -272,7 +272,7 @@ class TaskTests(EditorBase):
     def test_the_tasks_and_the_workspaces_that_have_them_are_listed(self):
         tasks = self.client.get("/api/tasks").json()["tasks"]
         self.assertEqual([(t["id"], t["ready"]) for t in tasks],
-                         [("detection", True), ("segmentation", True), ("pose", False), ("classification", False)])
+                         [("detection", True), ("segmentation", True), ("pose", False), ("classification", True)])
         rows = self.client.get("/api/workspaces").json()["workspaces"]
         self.assertEqual([(r["name"], r["tasks"]) for r in rows], [("pets", ["detection"])])
 

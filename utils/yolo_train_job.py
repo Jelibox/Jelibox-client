@@ -98,8 +98,8 @@ def _results_from_csv(save_dir):
         with open(os.path.join(save_dir, "results.csv"), newline="", encoding="utf-8") as f:
             for raw in csv.DictReader(f):
                 row = {str(k).strip(): v for k, v in raw.items()}
-                rows.append(dict(epoch=int(float(row["epoch"])), map50=_metric(row, "metrics/mAP50(B)"),
-                                 map5095=_metric(row, "metrics/mAP50-95(B)")))
+                rows.append(dict(epoch=int(float(row["epoch"])), map50=_metric(row, "metrics/mAP50(B)", "metrics/accuracy_top1"),
+                                 map5095=_metric(row, "metrics/mAP50-95(B)", "metrics/accuracy_top5")))
     except (OSError, KeyError, ValueError):
         pass
     if not rows:
@@ -185,6 +185,8 @@ def prepare(job, progress=None):
     classes = [str(c) for c in job["classes"]]
     scratch = job["scratch_dir"]
     shutil.rmtree(scratch, ignore_errors=True)                 # a stopped run leaves its copy behind
+    if job.get("task") == "classify":
+        return _prepare_classify(job, classes, scratch, train_pairs, val_pairs, test_pairs, say, fingerprint_of, missing)
     augmenter = _augmenter(job)
     written = {"train": 0, "val": 0, "test": 0}
     total, done = len(pairs), 0
@@ -221,6 +223,30 @@ def prepare(job, progress=None):
         f.write("names:\n" + "".join(f"  {i}: {json.dumps(name)}\n" for i, name in enumerate(classes)))
     return {"yaml": yaml_path, "scratch": scratch, "n_train": written["train"], "n_val": written["val"],
             "n_test": written["test"], "n_background": n_background,
+            "counts": head_data.class_counts(train_pairs, len(classes)), "missing_split": missing, "dataset": fingerprint_of,
+            "val_names": [os.path.basename(p[0]) for p in val_pairs], "test_names": [os.path.basename(p[0]) for p in test_pairs]}
+
+
+def _prepare_classify(job, classes, scratch, train_pairs, val_pairs, test_pairs, say, fingerprint_of, missing):
+    """Image Classification: <scratch>/<train|val|test>/<class>/<picture>, every class folder in every part (Ultralytics
+    reads a part with its own folder list, so a missing class would shift the numbers). The model's class names are the
+    folder names in alphabetical order: the assistant maps them back by NAME."""
+    parts = [("train", train_pairs), ("val", val_pairs)] + ([("test", test_pairs)] if test_pairs else [])
+    written = {"train": 0, "val": 0, "test": 0}
+    total, done = sum(len(items) for _s, items in parts), 0
+    for split, items in parts:
+        for name in classes:
+            os.makedirs(os.path.join(scratch, split, name), exist_ok=True)
+        for image, label in items:
+            rows = head_data.read_label_rows(label)
+            if rows and 0 <= rows[0][0] < len(classes):
+                shutil.copy2(image, os.path.join(scratch, split, classes[rows[0][0]], os.path.basename(image)))
+                written[split] += 1
+            done += 1
+            if done == total or done % 20 == 0:
+                say(done, total, f"Step 3/3  Sorting the pictures into class folders:  {done} / {total}")
+    return {"yaml": scratch, "scratch": scratch, "n_train": written["train"], "n_val": written["val"],
+            "n_test": written["test"], "n_background": 0,
             "counts": head_data.class_counts(train_pairs, len(classes)), "missing_split": missing, "dataset": fingerprint_of,
             "val_names": [os.path.basename(p[0]) for p in val_pairs], "test_names": [os.path.basename(p[0]) for p in test_pairs]}
 
@@ -265,6 +291,8 @@ def _evaluate_test(job, yaml_path, best_path, n_test, device, emit):
             device = int(str(device).split(",")[0])
         result = load_yolo(best_path).val(data=yaml_path, split="test", imgsz=int(job["imgsz"]), device=device,
                                           batch=int(job["batch"]), plots=False, workers=int(job.get("workers", 1)))
+        if job.get("task") == "classify":                       # top-1 / top-5 accuracy, in the map50 / map5095 fields
+            return {"test_images": n_test, "test_map50": float(result.top1), "test_map5095": float(result.top5)}
         box = result.box
         return {"test_images": n_test, "test_map50": float(box.map50), "test_map5095": float(box.map),
                 "test_precision": float(box.mp), "test_recall": float(box.mr)}
@@ -398,10 +426,12 @@ def train(job, emit=emit):
                 best["fitness"], best["epoch"] = fitness, epoch
             now = time.time()
             row = dict(epoch=epoch, epochs=int(getattr(trainer, "epochs", epochs)),
-                       box_loss=_metric(losses, "train/box_loss"), cls_loss=_metric(losses, "train/cls_loss"),
+                       box_loss=_metric(losses, "train/box_loss"), cls_loss=_metric(losses, "train/cls_loss", "train/loss"),
                        dfl_loss=_metric(losses, "train/dfl_loss"),
                        precision=_metric(metrics, "metrics/precision(B)"), recall=_metric(metrics, "metrics/recall(B)"),
-                       map50=_metric(metrics, "metrics/mAP50(B)"), map5095=_metric(metrics, "metrics/mAP50-95(B)"),
+                       # a classifier has accuracies, not boxes: top-1 / top-5 travel in map50 / map5095
+                       map50=_metric(metrics, "metrics/mAP50(B)", "metrics/accuracy_top1"),
+                       map5095=_metric(metrics, "metrics/mAP50-95(B)", "metrics/accuracy_top5"),
                        fitness=fitness, best=is_best, seconds=now - started["t"])
             started["t"] = now
             best["last"] = row

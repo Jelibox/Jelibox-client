@@ -4,6 +4,7 @@ stay in datasetsInput/<workspace>-<n>/ (shared, never copied) and every task has
 
     annotations/detection/<workspace>/<picture>.txt      class cx cy w h
     annotations/segmentation/<workspace>/<picture>.txt   class x1 y1 x2 y2 ... (a box is a 4-point polygon)
+    annotations/classification/<workspace>/<picture>.txt class            (one class for the whole picture)
     annotations/splits/<workspace>.json                  train / valid / test of every picture, shared by the tasks
     models/<workspace>/<task>/                           the trained model of that task
 
@@ -22,7 +23,7 @@ TASKS = [
     (DETECTION, "Object Detection", "#E03131", True),
     (SEGMENTATION, "Object Segmentation", "#1C7ED6", True),
     (POSE, "Pose", "#2F9E44", False),
-    (CLASSIFICATION, "Image Classification", "#7048E8", False),
+    (CLASSIFICATION, "Image Classification", "#7048E8", True),
 ]
 IDS = tuple(t[0] for t in TASKS)
 READY = tuple(t[0] for t in TASKS if t[3])

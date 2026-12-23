@@ -9,6 +9,14 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
+### Added
+
+- **Image Classification.** The third task: press 1-9 (or click a class) to give a picture its class and move on, 0 takes it off. Add Workspace reads the class from the folders (cat/a.jpg, train/dog/b.jpg), Export Dataset writes a folder per class (YOLO-cls / ImageNet) or a CSV, Train trains a -cls model and shows top-1 / top-5 accuracy, Infer and Auto-annotate classify with the trained (or a browsed) model, Analyze counts pictures per class, and Claude can set a picture's class inside a run.
+
+### Fixed
+
+- SAM 2 Dynamic: a saved picture became a reference of the right task again, and deleting a picture forgets it as a reference (both still used the 2.x key since 3.0.0).
+
 ## [3.0.0] - 2026-12-23
 
 ### Changed

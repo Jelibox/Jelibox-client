@@ -96,6 +96,8 @@ def routes(guard, jobs, base_dir):
             ws.path(name)                                           # a picture of this dataset, or an error now
 
             def run(ctx, job):
+                if ws.task == "classification":
+                    return assistant.classify_one(ctx, name, lambda text: job.progress(text=text))
                 return assistant.infer_one(ctx, name, data.get("bboxes") or [], data.get("polygons") or [],
                                            bool(data.get("polygon")), lambda text: job.progress(text=text))
             return start(ws, user, "assist", "Label Assistant", None, run, bool(data.get("confirm_download")))
@@ -108,7 +110,8 @@ def routes(guard, jobs, base_dir):
             only = data.get("only_unlabeled")
             only = True if only is None else bool(only)
             return start(ws, user, "assist", "Auto-annotate all", None,
-                         lambda ctx, job: assistant.autoannotate(ctx, job, only, bool(data.get("polygon"))),
+                         (lambda ctx, job: assistant.classify_all(ctx, job, only)) if ws.task == "classification" else
+                         (lambda ctx, job: assistant.autoannotate(ctx, job, only, bool(data.get("polygon")))),
                          bool(data.get("confirm_download")))
         return await call(request, work)
 

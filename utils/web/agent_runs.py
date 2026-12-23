@@ -224,7 +224,7 @@ class AgentRuns:
                 pass
         _write(self._pic(folder, rec["name"]), rec)
 
-    def save(self, run_id, name, bboxes, polygons, note=""):
+    def save(self, run_id, name, bboxes, polygons, note="", label=None):
         """Write one picture for the run. The first time a picture is touched its old annotations are kept. Raises
         Conflict when a person edited it after the run's last write there."""
         ws = self.ws
@@ -237,9 +237,10 @@ class AgentRuns:
             rec = _read(path) if os.path.isfile(path) else None
             if rec is None:
                 existed = os.path.exists(ws.label(name))
-                current = ws.load(name) if existed else {"bboxes": [], "polygons": []}
+                current = ws.load(name) if existed else {"bboxes": [], "polygons": [], "label": None}
                 rec = {"name": name, "before": {"existed": existed, "bboxes": current["bboxes"],
-                                                "polygons": current["polygons"]}, "after_version": None,
+                                                "polygons": current["polygons"], "label": current.get("label")},
+                       "after_version": None,
                        "review": None, "note": ""}
                 version = None
             else:
@@ -247,7 +248,7 @@ class AgentRuns:
                 if rec["review"] != "pending":
                     raise EditError("That picture was already reviewed; a run cannot change it any more.")
             rec.pop("delete", None)                         # writing annotations withdraws a deletion proposal
-            result = ws.save(name, bboxes, polygons, version=version)
+            result = ws.save(name, bboxes, polygons, version=version, label=label)
             rec["after_version"] = result["version"]
             if note:
                 rec["note"] = str(note)[:300]
@@ -389,7 +390,7 @@ class AgentRuns:
                         raise Conflict("changed")
                     before = rec["before"]
                     if before["existed"]:
-                        ws.save(name, before["bboxes"], before["polygons"], force=True)
+                        ws.save(name, before["bboxes"], before["polygons"], force=True, label=before.get("label"))
                     else:
                         for target in (ws.label(name),):
                             try:

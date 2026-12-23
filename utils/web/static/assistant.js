@@ -33,6 +33,9 @@ export async function runInfer(ed) {
   if (!started) return;
   const job = await watchJob('Label Assistant', started);
   if (job.state === 'error') { await notice('Label Assistant', job.error); return; }
+  if ('label' in job.result && !('bboxes' in job.result)) {           // Image Classification: a class, not shapes
+    if (job.result.label) ed.setLabel(job.result.label, false); toast(job.result.message); return;
+  }
   ed.apply(job.result);
 }
 
@@ -216,6 +219,36 @@ function yoloeForm(data) {
   return { node, collect: () => ({ section: 'yoloe', model: model.value, confidence: conf.get(), targets: targets.get() }) };
 }
 
+function classifyForm(data, ed) {
+  const classes = data.classes;
+  const conf = slider('Confidence threshold', data.confidence, 0.05, 0.95, 0.05);
+  const map = mapTable(classes);
+  const info = h('p', { class: 'muted' });
+  let modelPath = data.custom_model.path || '';
+  async function showModel() {
+    if (!modelPath) {
+      info.textContent = data.own_model ? 'Uses the classification model you trained in this workspace (its classes are matched by name).'
+        : 'No classification model was trained in this workspace yet. Train one (Train), or browse to a -cls model.';
+      map.node.replaceChildren(); return;
+    }
+    info.textContent = modelPath;
+    try { const r = await inspect(ed, 'model', modelPath); map.set(r.names, data.custom_model.class_map); }
+    catch (err) { info.textContent = modelPath + '\n' + err.message; }
+  }
+  const browse = h('button', { class: 'btn small', onclick: async () => {
+    const path = await pickServer({ ext: '.pt', start: '' });
+    if (!path) return;
+    try { await inspect(ed, 'model', path); } catch (err) { toast(err.message); return; }
+    modelPath = path; data.custom_model.class_map = {}; showModel();
+  } }, 'Browse custom model ...');
+  const clear = h('button', { class: 'btn small', onclick: () => { modelPath = ''; showModel(); } }, "Use the workspace's own model");
+  showModel();
+  const node = h('div', {},
+    h('p', { class: 'muted' }, 'Infer (G) shows the class the model gives this picture; Auto-annotate gives every picture its class. A picture is only labelled when the model is at least this sure.'),
+    info, h('div', { class: 'row', style: 'margin-top:4px' }, browse, clear), map.node, h('hr'), conf.node);
+  return { node, collect: () => ({ section: 'classify', model_path: modelPath, model_class_map: map.get(), confidence: conf.get() }) };
+}
+
 function locateForm(data) {
   const la = data.locate_anything, classes = data.classes;
   const targets = targetRows(la.target_classes, classes, 'English or Chinese');
@@ -309,7 +342,7 @@ function sam2Form(data, ed) {
 export async function settingsDialog(ed) {
   let data;
   try { data = await api(`ws/${enc(ed.instance)}/assistant`); } catch (err) { toast(err.message); return; }
-  const builders = { yolo_world: yoloWorldForm, yoloe: yoloeForm, locate_anything: locateForm, custom_head: headForm, sam2_dynamic: sam2Form };
+  const builders = { classify: classifyForm, yolo_world: yoloWorldForm, yoloe: yoloeForm, locate_anything: locateForm, custom_head: headForm, sam2_dynamic: sam2Form };
   const form = builders[data.mode](data, ed);
   const error = h('div', { class: 'error', hidden: true });
   const body = h('div', { class: 'form' }, form.node, error);

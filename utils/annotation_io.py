@@ -154,6 +154,30 @@ def write_label(labels_dir, img_name, task, w, h, bboxes, polygons, classes):
     os.replace(tmp, path)
 
 
+def read_class(labels_dir, img_name, classes):
+    """The class of a picture in an Image Classification label ("" = saved without a class), or None when it has no
+    label file."""
+    path = os.path.join(labels_dir, os.path.splitext(img_name)[0] + ".txt")
+    try:
+        with open(path, encoding="utf-8") as f:
+            head = f.read().split()
+    except FileNotFoundError:
+        return None
+    if head and head[0].isdigit() and int(head[0]) < len(classes):
+        return classes[int(head[0])]
+    return ""
+
+
+def write_class(labels_dir, img_name, cls, classes):
+    """Write a picture's Image Classification label: its class number, or an empty file for "no class"."""
+    os.makedirs(labels_dir, exist_ok=True)
+    path = os.path.join(labels_dir, os.path.splitext(img_name)[0] + ".txt")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(str(classes.index(cls)) if cls in classes else "")
+    os.replace(tmp, path)
+
+
 def convert_label_text(text, task):
     """A YOLO label converted to the format of `task`, in normalized numbers (no picture size needed): detection
     takes the bounding box of a polygon, segmentation turns a box into a 4-point polygon."""

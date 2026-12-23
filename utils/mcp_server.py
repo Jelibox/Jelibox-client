@@ -70,10 +70,11 @@ TOOLS = [
          "all": {"type": "boolean", "description": "also list pictures that did not change"}}}},
     {"name": "start_run", "description": "Start a run: the container for everything you write, which the person reviews and can revert. Say in the note what you were asked to do.",
      "inputSchema": {"type": "object", "required": ["dataset", "note"], "properties": {"dataset": {"type": "string"}, "note": {"type": "string"}}}},
-    {"name": "save_annotations", "description": "Replace the annotations of one picture inside a run (the old ones are kept so the person can revert). bboxes: [[x1,y1,x2,y2,class]], polygons: [[[[x,y],...],class]].",
+    {"name": "save_annotations", "description": "Replace the annotations of one picture inside a run (the old ones are kept so the person can revert). bboxes: [[x1,y1,x2,y2,class]], polygons: [[[[x,y],...],class]]. In an Image Classification dataset (task classification) send label: the class of the whole picture, and bboxes: [].",
      "inputSchema": {"type": "object", "required": ["dataset", "run", "name", "bboxes"], "properties": {
          "dataset": {"type": "string"}, "run": {"type": "string"}, "name": {"type": "string"},
          "bboxes": {"type": "array", "items": {"type": "array"}}, "polygons": {"type": "array", "items": {"type": "array"}},
+         "label": {"type": "string", "description": "Image Classification only: the class of the picture"},
          "note": {"type": "string", "description": "why, e.g. 'partly hidden, unsure'"}}}},
     {"name": "edit_boxes", "description": "Change saved boxes by OPERATION instead of rewriting them: you send decisions, Jelibox computes the boxes (far fewer tokens than save_annotations). edits: [{name, index, op, ...}], index = the box number shown by look / get_annotations. ops: grow_up|grow_down|grow_left|grow_right (factor: new length = old x factor), scale (factor, around the centre), shift (dx, dy), set_box (x1,y1,x2,y2), set_class (class), delete, and {name, op:'add', box:[x1,y1,x2,y2,class]}. Up to 2000 edits per call; the answer is only {changed, conflicts, failed}.",
      "inputSchema": {"type": "object", "required": ["dataset", "run", "edits"], "properties": {
@@ -221,9 +222,9 @@ class Tools:
     def t_start_run(self, dataset, note):
         return text(self.json("POST", f"{self.base(dataset)}/runs", {"note": note}))
 
-    def t_save_annotations(self, dataset, run, name, bboxes, polygons=None, note=""):
+    def t_save_annotations(self, dataset, run, name, bboxes, polygons=None, note="", label=None):
         return text(self.json("PUT", f"{self.base(dataset)}/runs/{_enc(run)}/annotations/{_enc(name)}",
-                              {"bboxes": bboxes, "polygons": polygons or [], "note": note}))
+                              {"bboxes": bboxes, "polygons": polygons or [], "note": note, "label": label}))
 
     def t_edit_boxes(self, dataset, run, edits):
         return text(self.json("POST", f"{self.base(dataset)}/runs/{_enc(run)}/edits", {"edits": edits}))

@@ -8,6 +8,8 @@ const enc = encodeURIComponent;
 
 const YOLO_COLUMNS = [['epoch', 'Epoch'], ['box_loss', 'Box'], ['cls_loss', 'Cls'], ['dfl_loss', 'DFL'], ['precision', 'Precision'],
   ['recall', 'Recall'], ['map50', 'mAP50'], ['map5095', 'mAP50-95'], ['seconds', 'Time']];
+// Image Classification: the job sends top-1 / top-5 accuracy in map50 / map5095 and the loss in cls_loss
+const CLS_COLUMNS = [['epoch', 'Epoch'], ['cls_loss', 'Loss'], ['map50', 'Top-1'], ['map5095', 'Top-5'], ['seconds', 'Time']];
 const HEAD_COLUMNS = [['epoch', 'Epoch'], ['loss', 'Loss'], ['acc', 'Accuracy'], ['f1', 'Macro-F1'], ['seconds', 'Time']];
 
 function fmtTime(seconds) {
@@ -38,7 +40,8 @@ export async function openTrain(ed) {
 
   // ================================================================== setup
   function showSetup() {
-    const headChoice = mode.mode === 'custom_head';
+    const classify = info.task === 'classify';                       // Image Classification: a -cls model, no head
+    const headChoice = mode.mode === 'custom_head' && !classify;
     let kind = headChoice ? 'head' : 'yolo';
     const c = info.counts, classes = info.classes;
     const labelled = () => c.labelled || 0, background = () => c.background || 0;
@@ -76,7 +79,7 @@ export async function openTrain(ed) {
       counted.textContent = c.counted ? `Counted ${new Date(c.counted * 1000).toLocaleString()}. Press Refresh after you add, delete or label pictures; the training itself always uses the files as they are when it starts.`
         : 'Not counted yet. Press Refresh to count the pictures (the training counts them itself when it starts).';
       bgLabel.lastChild.textContent = ` Use the ${background()} pictures with nothing in them as background (they teach the model what is NOT there)`;
-      bgLabel.style.display = kind === 'yolo' && background() ? '' : 'none';
+      bgLabel.style.display = kind === 'yolo' && background() && !classify ? '' : 'none';
       resplitBtn.style.display = kind === 'yolo' ? '' : 'none';
       if (!c.counted) { dataInfo.textContent = 'The pictures of this workspace were not counted yet.'; notes.textContent = ''; tagInfo.textContent = ''; return; }
       let text = `${n} labelled images`;
@@ -241,7 +244,7 @@ export async function openTrain(ed) {
       if (resumeCard) resumeCard.style.display = kind === 'yolo' ? '' : 'none';
       resumeFields.style.display = on ? '' : 'none';
       dataCard.style.display = modelCard.style.display = numbers.style.display = on ? 'none' : '';
-      augCard.style.display = kind === 'yolo' && !on ? '' : 'none';
+      augCard.style.display = kind === 'yolo' && !on && !classify ? '' : 'none';   // Ultralytics augments a classifier itself
       startBtn.textContent = on ? 'Resume training' : 'Start training';
     }
 
@@ -338,7 +341,7 @@ export async function openTrain(ed) {
       h('div', { class: 'row' }, closeBtn, stop, finish, ...(run.kind === 'yolo' ? [pause] : [])));
 
     function render() {
-      const cols = run.kind === 'yolo' ? YOLO_COLUMNS : HEAD_COLUMNS;
+      const cols = run.kind !== 'yolo' ? HEAD_COLUMNS : run.task === 'classify' ? CLS_COLUMNS : YOLO_COLUMNS;
       if (columns !== cols) { columns = cols; head.replaceChildren(h('tr', {}, cols.map(([, t]) => h('th', {}, t)))); tbody.replaceChildren(); shown = 0; }
       title.textContent = run.title;
       title.style.color = run.final ? (run.final.kind === 'ok' ? 'var(--green)' : run.final.kind === 'warn' ? 'var(--amber)' : 'var(--danger-fg)') : '';
@@ -352,7 +355,9 @@ export async function openTrain(ed) {
         const avg = secs.length ? secs.reduce((a, c) => a + c, 0) / secs.length : 0;
         const left = avg && run.state !== 'ended' ? ` (about ${fmtTime(avg * Math.max(0, run.total_epochs - run.rows_total))} left)` : '';
         if (last) {
-          stats.textContent = run.kind === 'yolo'
+          stats.textContent = run.kind === 'yolo' && run.task === 'classify'
+            ? `Epoch ${last.epoch} / ${last.epochs}      loss ${last.cls_loss.toFixed(3)}\nTop-1 accuracy ${(last.map50 * 100).toFixed(1)}%   Top-5 ${(last.map5095 * 100).toFixed(1)}%      best epoch so far ${run.best_epoch}\n${fmtTime(run.seconds)} elapsed${left}`
+            : run.kind === 'yolo'
             ? `Epoch ${last.epoch} / ${last.epochs}      box ${last.box_loss.toFixed(3)}  cls ${last.cls_loss.toFixed(3)}  dfl ${last.dfl_loss.toFixed(3)}\nPrecision ${last.precision.toFixed(3)}   Recall ${last.recall.toFixed(3)}   mAP50 ${last.map50.toFixed(3)}   mAP50-95 ${last.map5095.toFixed(3)}   best epoch so far ${run.best_epoch}\n${fmtTime(run.seconds)} elapsed${left}`
             : `Epoch ${last.epoch} / ${last.epochs}      training loss ${last.loss.toFixed(3)}\nValidation: accuracy ${(last.acc * 100).toFixed(1)}%      macro-F1 ${last.f1.toFixed(3)}      best epoch so far ${run.best_epoch}\n${fmtTime(run.seconds)} elapsed${left}`;
         }

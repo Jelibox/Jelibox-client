@@ -22,7 +22,7 @@ DEFAULT_IMGSZ = (384, 640)           # height x width: 16:9-ish keeps the pictur
 HEAD_FILE = "head_best.pt"
 MODEL_FILE = "modelAssistant.pt"     # what models/<workspace>/ holds for YOLO-World's "My trained model"
 RUN_NAME = "train_run"               # Ultralytics' run folder inside yolo_run/
-DEFAULT_YOLO = {"detect": "yolo11s.pt", "seg": "yolo11s-seg.pt"}
+DEFAULT_YOLO = {"detect": "yolo11s.pt", "seg": "yolo11s-seg.pt", "classify": "yolo11s-cls.pt"}
 SIZES = ("n", "s", "m", "l", "x")
 # Every stock model the full training can start from (Ultralytics downloads the one chosen the first time): the whole
 # YOLOv8, v9, v10, 11, 12 and 26 families for boxes, v8, v9, 11 and 26 for polygons. The newest first.
@@ -32,6 +32,7 @@ STOCK_YOLO = {
                + [f"yolov8{s}.pt" for s in SIZES]),
     "seg": ([f"yolo26{s}-seg.pt" for s in SIZES] + [f"yolo11{s}-seg.pt" for s in SIZES]
             + [f"yolov9{s}-seg.pt" for s in ("c", "e")] + [f"yolov8{s}-seg.pt" for s in SIZES]),
+    "classify": [f"yolo26{s}-cls.pt" for s in SIZES] + [f"yolo11{s}-cls.pt" for s in SIZES] + [f"yolov8{s}-cls.pt" for s in SIZES],
 }
 HEAD_COLUMNS = (("epoch", "Epoch", 56), ("loss", "Loss", 70), ("acc", "Accuracy", 80), ("f1", "Macro-F1", 80),
                 ("time", "Time", 60))
@@ -71,7 +72,7 @@ def build_job(*, images_folders, labels_folder, classes, weights, taps, imgsz, e
 
 def build_yolo_job(*, images_folders, labels_folder, classes, init_weights, imgsz, epochs, batch, lr, freeze,
                    val_fraction, out_dir, workers=1, weight_decay=0.0005, augment=None, test_fraction=0.0, shuffle=False,
-                   split_seed=None, background=False, splits_file=None):
+                   split_seed=None, background=False, splits_file=None, task="detect"):
     """The job file of a full YOLO training (see utils/yolo_train_job.py). `augment` = an AugmentConfig as a dict
     (augmentation.config_to_dict): the training pictures get those augmented copies before Ultralytics starts.
     `splits_file` (YOLOdataset/<workspace>/splits.json, see split_tags): the pictures go to the part they are tagged with,
@@ -83,7 +84,9 @@ def build_yolo_job(*, images_folders, labels_folder, classes, init_weights, imgs
         "weight_decay": float(weight_decay), "out_dir": out_dir, "scratch_dir": os.path.join(out_dir, "dataset"),
         "workers": workers, "stop_file": stop_file_for(out_dir),
     }
-    if augment:
+    if task != "detect":
+        job["task"] = task                       # "seg" or "classify" (Ultralytics' kind of model)
+    if augment and task != "classify":           # a classifier is augmented by Ultralytics itself
         job["augment"] = augment
     if background:
         job["background"] = True

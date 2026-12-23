@@ -36,7 +36,7 @@ class AssistBase(EditorBase):
         from utils.web import assistant
         self.assistant = assistant
         assistant._world_cache.clear()
-        self.addCleanup(lambda: [assistant.forget_references(w) for w in ("pets", "cats")])
+        self.addCleanup(lambda: [assistant.forget_references(w) for w in ("pets@detection", "cats@detection")])
 
     def post(self, path, body=None):
         return self.client.post(path, json=body or {}, headers=H)
@@ -462,7 +462,7 @@ class BusyTests(AssistBase):
 
 class SamReferenceTests(AssistBase):
     def store(self, ws="pets"):
-        return self.assistant.sam_store(ws)
+        return self.assistant.sam_store(ws + "@detection")              # SAM 2 references are kept per task
 
     def test_a_reviewed_save_becomes_a_reference_an_unreviewed_one_does_not(self):
         self.save("a.png", bboxes=[[10, 10, 110, 110, "cat"]])

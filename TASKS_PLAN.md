@@ -40,11 +40,12 @@ Decisions below were made by the maintainer (2026-12-23). Steps are released one
 
 1. **v2.2.0** - release what is done (per-picture split at import, Re-split, YOLOE mode) with the two YOLOE fixes:
    the confirmation names the ~600 MB text encoder, and the encoder is kept in `models/_yoloe`.
-2. **v3.0.0** (built, not released yet) - storage per task (`utils/tasks.py` paths, `utils/annotation_io.py` YOLO read / write) + migration (`utils/migrate_v3.py`); every reader/writer moved off
+2. **v3.0.0** (released 2026-12-23) - storage per task (`utils/tasks.py` paths, `utils/annotation_io.py` YOLO read / write) + migration (`utils/migrate_v3.py`); every reader/writer moved off
    XML (editor save/version/ZeroFill, import, the three exporters, analysis + remove-small, counts, training prepare,
    SAM 2 references, auto-annotate, agent runs/review, MCP tools); task picker, split sidebar, Copy to this task;
    detection and segmentation fully working.
-3. **v3.1.0** - Image Classification: editor mode (number keys label and move on, "unlabeled" filter), import
+3. **v3.1.0** (released 2026-12-23; labels are one small file per picture holding the class number instead of
+   one CSV, so versions, delete, counts and Claude's runs work as for the other tasks; CSV is an export format) - Image Classification: editor mode (number keys label and move on, "unlabeled" filter), import
    (folder per class, CSV), export (YOLO-cls folders with the split), `yolo11n-cls` training, class balance in
    Analyze, own-model assistant, Claude tools.
 4. **v3.2.0** - Pose: skeleton editor per workspace (COCO 17-point template), keypoint editor (click in order, drag,

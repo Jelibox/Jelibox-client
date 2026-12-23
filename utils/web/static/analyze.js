@@ -258,7 +258,7 @@ function show(workspace, token, first) {
       const where = v.size ? `at ${v.size} px` : 'in the original images';
       const worst = v.small.by_class.slice(0, 4).map((c) => `${c.name} (${c.count})`).join(', ');
       alert.replaceChildren(h('span', {}, `⚠  ${v.small.count} object(s) (${v.small.percent.toFixed(1)}%) have a side under ${v.limit} px ${where}.  Smallest: ${px(v.small.smallest)}.  Most affected: ${worst}.`),
-        h('button', { class: 'btn', onclick: removeSmall }, 'Remove these objects'));
+        currentTask() === 'classification' ? null : h('button', { class: 'btn', onclick: removeSmall }, 'Remove these objects'));
     }
     tabs.replaceChildren(...TABS.map(([key, title]) => h('button', { class: 'tab' + (tab === key ? ' on' : ''), onclick: () => { tab = key; render(); } }, title)));
     page.replaceChildren(TABS.find((t) => t[0] === tab)[2](v));

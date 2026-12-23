@@ -156,13 +156,19 @@ def routes(guard, jobs, base_dir, downloads, trainer):
             rows = int(request.query_params.get("rows", 0))
         except ValueError:
             rows = 0
-        return JSONResponse(trainer.state(rows))
+        state = trainer.state(rows)
+        if state["run"] and not guard.access.can(user, state["run"]["workspace"], "manage"):
+            state["run"] = None                                    # another workspace's training: only that it runs
+        return JSONResponse(state)
 
     def control(action):
         async def handler(request):
             user, error = guard(request)
             if error:
                 return error
+            run = trainer.run
+            if run is not None and not guard.access.can(user, run.workspace, "manage"):
+                return fail("Only a manager of the workspace that trains can do this.", 403)
             try:
                 result = await run_in_threadpool(getattr(trainer, action))
             except EditError as exc:

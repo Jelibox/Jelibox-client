@@ -499,6 +499,7 @@ class UploadTests(FlowBase):
     def test_an_upload_belongs_to_one_user(self):
         upload_id = self.upload({"a.png": png_bytes()})
         self.post("/api/users", {"username": "ana", "password": "secret1"})
+        self.app.state.access.set_roles("ana", "some-workspace", ["manager"])       # a manager, but not of this upload
         other = TestClient(self.app, base_url="http://testserver")
         self.assertEqual(other.post("/api/login", json={"username": "ana", "password": "secret1"}, headers=H).status_code, 200)
         self.assertEqual(self.post("/api/scan", {"upload_id": upload_id}, client=other).status_code, 400)

@@ -16,6 +16,7 @@ from .. import dataset_import as di
 from .. import process_guard, tasks, workspace_counts
 from .. import workspace_manager as wm
 from . import importing
+from .assignments import Assignments
 from .editing import task_from
 
 change_lock = threading.Lock()
@@ -40,12 +41,17 @@ def routes(guard, jobs, uploads, base_dir):
     def need(request):
         return guard(request)
 
+    def own_job(user, job_id):
+        """A job of this account (the super admin sees every job); None for anyone else's, as if it did not exist."""
+        job = jobs.get(job_id)
+        return job if job is not None and (user["admin"] or job.user == user["name"]) else None
+
     # ---------------------------------------------------------------- jobs
     async def job_item(request):
         user, error = need(request)
         if error:
             return error
-        job = jobs.get(request.path_params["job_id"])
+        job = own_job(user, request.path_params["job_id"])
         if job is None:
             return fail("Unknown job.", 404)
         return JSONResponse(job.public())
@@ -54,7 +60,7 @@ def routes(guard, jobs, uploads, base_dir):
         user, error = need(request)
         if error:
             return error
-        job = jobs.get(request.path_params["job_id"])
+        job = own_job(user, request.path_params["job_id"])
         if job is None:
             return fail("Unknown job.", 404)
         job.cancel()
@@ -197,6 +203,10 @@ def routes(guard, jobs, uploads, base_dir):
                 raise ValueError(f"The workspace '{name}' does not exist.")
         else:
             name = wm.sanitize_workspace_name(data.get("name"))
+        if name in existing and not guard.access.can(user, name, "manage"):           # adding pictures: its managers
+            raise ValueError("Only a manager of this workspace can add pictures to it.")
+        if name not in existing and not user["admin"]:                                # a new workspace: the super admin
+            raise ValueError("Only an administrator can make a new workspace (and give its roles).")
         source_folder(data, user, unpack=False)                          # cheap checks only: the job reads the folder
         prefix = di.sanitize_filename_prefix(data.get("prefix"))
         skip = data.get("skip_frames", di.DEFAULT_SKIP_FRAMES)           # checked by the importer, when there are videos
@@ -289,6 +299,8 @@ def routes(guard, jobs, uploads, base_dir):
             with change_lock:
                 wm.delete_workspace(name, progress_cb=lambda done, total, text: job.progress(done, total, text))
                 workspace_counts.forget(name)
+                guard.access.forget_workspace(name)
+                Assignments(base_dir, name).delete_all()
             return {"deleted": name}
 
         return JSONResponse(jobs.start("delete", f'Deleting "{name}"', user["name"], work).public(), status_code=202)

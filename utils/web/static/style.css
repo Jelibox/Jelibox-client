@@ -90,6 +90,15 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .mode em { display: block; color: var(--txt3); font-size: 12px; font-style: normal; margin-top: 4px; }
 table.users { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
 table.users td { padding: 6px 4px; border-bottom: 1px solid var(--border); }
+table.users th { text-align: left; font-size: 12px; color: var(--txt3); padding: 4px; }
+table.assign tr.late td { background: color-mix(in srgb, var(--danger-fg) 8%, transparent); }
+table.assign .muted, table.assign .error { font-size: 12px; }
+.mine { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; margin: 0 0 16px; width: 100%; box-sizing: border-box; text-align: left; align-self: stretch; }
+.mine h3 { margin: 0 0 8px; }
+.ed-assign { font-size: 12px; }
+.ed-img.st-submitted::after { content: ' ✓'; color: var(--green); }
+.ed-img.st-approved::after { content: ' ✓✓'; color: var(--green); }
+.ed-img.st-rejected::after { content: ' ✗'; color: var(--danger-fg); }
 .badge { font-size: 11px; background: var(--accent-tint); color: var(--accent); border-radius: 10px; padding: 1px 8px; margin-left: 6px; }
 #toasts { position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; z-index: 20; pointer-events: none; max-width: 90vw; }
 .toast { background: var(--txt1); color: var(--base); padding: 9px 16px; border-radius: 8px; font-size: 13px; text-align: center; }

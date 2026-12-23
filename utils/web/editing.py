@@ -40,6 +40,10 @@ class Conflict(EditError):
     """The picture's annotations changed since they were read."""
 
 
+class Forbidden(EditError):
+    """The account's role does not allow this (access.py)."""
+
+
 def lock_for(workspace):
     with _locks_guard:
         return _locks.setdefault(workspace, threading.RLock())
@@ -146,10 +150,18 @@ class Workspace:
             self.classes.add_class("Object")
             _remember(base_dir, name, self.classes)
         self.lock = lock_for(name)
+        self.only, self.may_edit, self.rights = None, None, None
+
+    def limit_to(self, pictures, may_edit, rights=None):
+        """What one account may see and save (access.py): `pictures` = None (all) or a set, `may_edit(name)`, and its
+        rights in this workspace (the page shows only the buttons it may use)."""
+        self.only, self.may_edit, self.rights = pictures, may_edit, rights
+        return self
 
     # ---------------------------------------------------------------- pictures
     def images(self):
-        return sorted(f for f in os.listdir(self.input) if f.lower().endswith(IMAGE_TYPES))
+        names = sorted(f for f in os.listdir(self.input) if f.lower().endswith(IMAGE_TYPES))
+        return names if self.only is None else [n for n in names if n in self.only]
 
     def path(self, name):
         """The file of a picture of this dataset. Anything that is not in the folder listing is refused, so no path
@@ -191,6 +203,8 @@ class Workspace:
                 "annotated": self.annotated(), "classes": self.class_info(), "tag_counts": self.tags.counts(images)}
         if self.task == tasks.POSE:
             info["skeleton"] = self.skeleton()
+        if self.rights is not None:
+            info["rights"] = sorted(self.rights)
         return info
 
     # ---------------------------------------------------------------- pose skeleton
@@ -337,6 +351,8 @@ class Workspace:
         `version` is not the current one and `force` is off. `on_saved(path, bboxes, polygons)` gets the cleaned lists
         once they are written (SAM 2 Dynamic learns from them)."""
         path = self.path(name)
+        if self.may_edit is not None and not self.may_edit(name):
+            raise Forbidden("Your role cannot change this picture.")
         with self.lock:
             if version is not None and not force and str(version) != self.version(name):
                 raise Conflict("This picture was changed by someone else since you opened it.")
@@ -348,6 +364,8 @@ class Workspace:
             else:
                 boxes, polygons = self.clean(bboxes, polygons, width, height)
             regions = self.clean_masks(masks, width, height)
+            if regions and self.rights is not None and "manage" not in self.rights:
+                raise Forbidden("Only a manager can black out parts of a picture (ZeroFill changes the file).")
             if regions:
                 self.burn_masks(name, regions)
             if self.task == tasks.CLASSIFICATION:

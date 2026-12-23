@@ -136,6 +136,7 @@ function manageUsers() {
       h('table', { class: 'users' }, users.map((u) => h('tr', {},
         h('td', {}, u.name, u.admin ? h('span', { class: 'badge' }, 'admin') : null),
         h('td', { style: 'text-align:right' },
+          h('button', { class: 'btn small', title: 'Which workspaces this account sees, and as what', onclick: () => rolesDialog(u.name) }, 'Roles'), ' ',
           h('button', { class: 'btn small', onclick: async () => {
             const p = prompt(`New temporary password for ${u.name} (they must change it at the next sign in):`);
             if (!p) return;
@@ -155,6 +156,145 @@ function manageUsers() {
         h('button', { class: 'btn', onclick: () => overlay.remove() }, 'Close')));
   }
   draw().catch((e) => { box.textContent = e.message; });
+}
+
+// ------------------------------------------------------------------ rights (roles per workspace, see access.py)
+const can = (ws, right) => state.user.admin || ((ws && ws.roles) || []).includes(right);
+const ROLE_NAMES = { annotator: 'Annotator', reviewer: 'Reviewer', manager: 'Manager' };
+
+// The super admin gives an account its roles, workspace by workspace (several roles add up)
+async function rolesDialog(name) {
+  const box = h('div', {});
+  const overlay = dialog(`Roles of ${name}`, box);
+  async function draw(data) {
+    box.replaceChildren(
+      h('p', { class: 'muted' }, data.admin ? `${name} is an administrator: every workspace, every right, no role needed.`
+        : 'Annotator: annotates the pictures assigned to them. Reviewer: approves or rejects them. Manager: assigns pictures and ' +
+          'runs the workspace (classes, import, training, export). Without a role a workspace is not shown.'),
+      data.workspaces.length ? h('table', { class: 'users roles' },
+        h('tr', {}, h('th', {}, 'Workspace'), ...Object.values(ROLE_NAMES).map((t) => h('th', {}, t))),
+        ...data.workspaces.map((ws) => h('tr', {}, h('td', {}, ws), ...Object.keys(ROLE_NAMES).map((role) => {
+          const box2 = h('input', { type: 'checkbox', disabled: data.admin, onchange: async () => {
+            const now = new Set(data.roles[ws] || []);
+            if (box2.checked) now.add(role); else now.delete(role);
+            try { draw(await api(`users/${encodeURIComponent(name)}/roles`, 'PUT', { workspace: ws, roles: [...now] })); }
+            catch (err) { toast(err.message); box2.checked = !box2.checked; }
+          } });
+          box2.checked = (data.roles[ws] || []).includes(role);
+          return h('td', { style: 'text-align:center' }, box2);
+        }))))
+        : h('p', { class: 'muted' }, 'There is no workspace yet.'),
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => overlay.remove() }, 'Close')));
+  }
+  try { draw(await api(`users/${encodeURIComponent(name)}/roles`)); } catch (err) { box.textContent = err.message; }
+}
+
+// ------------------------------------------------------------------ assignments (assignments.py)
+const when = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+function timeLeft(row) {
+  const s = row.deadline - Date.now() / 1000;
+  if (row.late) return 'late';
+  if (s <= 0) return 'deadline passed';
+  const d = Math.floor(s / 86400), hrs = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  return d ? `${d} d ${hrs} h left` : hrs ? `${hrs} h ${m} min left` : `${m} min left`;
+}
+const progress = (r) => `${r.counts.submitted + r.counts.approved} / ${r.total} submitted` + (r.counts.rejected ? ` · ${r.counts.rejected} rejected` : '')
+  + (r.counts.approved ? ` · ${r.counts.approved} approved` : '');
+// a deadline input: local date and time -> epoch seconds
+function deadlineInput(seconds) {
+  const d = new Date((seconds || Date.now() / 1000 + 3 * 86400) * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  const box = h('input', { type: 'datetime-local', value: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}` });
+  return { node: box, get: () => new Date(box.value).getTime() / 1000 };
+}
+
+// A manager hands out pictures of this task: who, how many, until when
+async function assignmentsDialog(wsName) {
+  const box = h('div', {});
+  const overlay = dialog(`Assignments: ${wsName} (${taskTitle(state.task)})`, box, true);
+  overlay.firstChild.classList.add('wide');
+  const path = `workspaces/${encodeURIComponent(wsName)}/assignments`;
+  async function act(fn) { try { draw(await fn()); } catch (err) { toast(err.message); } }
+  const reload = () => api(path);
+  // the team's numbers, from the activity log (who saved, submitted, got approved / rejected; pictures per hour)
+  const team = h('div', {});
+  api(`workspaces/${encodeURIComponent(wsName)}/activity`).then(({ people }) => {
+    team.replaceChildren(h('h4', {}, 'Team'), people.length ? h('table', { class: 'users assign' },
+      h('tr', {}, ...['Account', 'Saved', 'Submitted', 'Approved', 'Rejected', 'Hours', 'Per hour'].map((t) => h('th', {}, t))),
+      ...people.map((p) => h('tr', {}, h('td', {}, h('b', {}, p.user)), h('td', {}, p.saved), h('td', {}, p.submitted),
+        h('td', {}, p.approved), h('td', {}, p.rejected + (p.rejected_share != null ? ` (${Math.round(p.rejected_share * 100)}%)` : '')),
+        h('td', {}, p.hours), h('td', {}, p.per_hour == null ? '-' : p.per_hour))))
+      : h('p', { class: 'muted' }, 'Nothing saved in this task yet.'),
+    h('p', { class: 'muted', style: 'font-size:12px' }, 'Hours count the time between saves; a pause of more than 10 minutes is left out. Approved / rejected are the reviewers\' decisions on the pictures this account made.'));
+  }).catch(() => {});
+  function draw(data) {
+    const who = h('select', {}, data.annotators.map((u) => h('option', { value: u }, u)));
+    const count = h('input', { type: 'number', min: 1, max: Math.max(1, data.free), value: Math.min(50, Math.max(1, data.free)), style: 'width:90px' });
+    const due = deadlineInput();
+    const note = h('input', { type: 'text', maxlength: 500, placeholder: 'optional, e.g. boxes tight around the helmet' });
+    const rows = data.assignments.map((r) => h('tr', { class: r.late ? 'late' : '' },
+      h('td', {}, h('b', {}, r.annotator), r.note ? h('div', { class: 'muted' }, r.note) : null),
+      h('td', {}, progress(r), h('div', { class: 'muted' }, `${r.saved || 0} saved, not submitted`)),
+      h('td', {}, when(r.deadline), h('div', { class: r.late ? 'error' : 'muted' }, timeLeft(r))),
+      h('td', { style: 'text-align:right;white-space:nowrap' },
+        h('button', { class: 'btn small', onclick: () => {
+          const d = deadlineInput(Math.max(r.deadline, Date.now() / 1000 + 86400));
+          const b2 = h('div', {}, h('label', {}, 'New deadline'), d.node);
+          const o2 = dialog('Extend the deadline', b2);
+          b2.append(h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => o2.remove() }, 'Cancel'),
+            h('button', { class: 'btn primary', onclick: () => { o2.remove(); act(async () => { await api(`${path}/${r.id}`, 'PUT', { deadline: d.get() }); return reload(); }); } }, 'Save')));
+        } }, 'Extend'), ' ',
+        h('button', { class: 'btn small', disabled: data.annotators.length < 2, title: 'Give the pictures not done yet to another annotator', onclick: () => {
+          const sel = h('select', {}, data.annotators.filter((u) => u !== r.annotator).map((u) => h('option', { value: u }, u)));
+          const b2 = h('div', {}, h('p', { class: 'muted' }, 'The pictures still to do (and rejected ones) go to:'), sel);
+          const o2 = dialog('Move the open pictures', b2);
+          b2.append(h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => o2.remove() }, 'Cancel'),
+            h('button', { class: 'btn primary', onclick: () => { o2.remove(); act(async () => { const m = await api(`${path}/${r.id}`, 'PUT', { move_to: sel.value }); toast(`${m.moved} picture(s) moved.`); return reload(); }); } }, 'Move')));
+        } }, 'Move'), ' ',
+        h('button', { class: 'btn small danger', onclick: async () => {
+          if (!(await confirmBox('Cancel assignment', `Cancel the assignment of ${r.annotator}? Its pictures become free again; what was saved stays.`, 'Cancel assignment', true))) return;
+          act(async () => { await api(`${path}/${r.id}`, 'DELETE'); return reload(); });
+        } }, 'Cancel'))));
+    box.replaceChildren(
+      data.assignments.length ? h('table', { class: 'users assign' },
+        h('tr', {}, h('th', {}, 'Annotator'), h('th', {}, 'Progress'), h('th', {}, 'Deadline'), h('th', {}, '')), ...rows)
+        : h('p', { class: 'muted' }, 'No assignment in this task yet.'),
+      h('h4', {}, 'New assignment'),
+      data.annotators.length ? h('div', { class: 'form' },
+        h('p', { class: 'muted' }, `${data.free} picture(s) of this task are not labelled and not assigned; a new assignment takes them in order.`),
+        h('label', {}, 'Annotator'), who, h('label', {}, 'Pictures'), count, h('label', {}, 'Deadline'), due.node,
+        h('label', {}, 'Note for the annotator'), note,
+        h('div', { class: 'row' }, h('button', { class: 'btn primary', disabled: !data.free, onclick: () => act(() =>
+          api(path, 'POST', { annotator: who.value, count: Number(count.value), deadline: due.get(), note: note.value })) }, 'Assign')))
+        : h('p', { class: 'muted' }, 'Nobody has the annotator role in this workspace. An administrator gives it (Users > Roles).'),
+      team,
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => overlay.remove() }, 'Close')));
+  }
+  try { draw(await reload()); } catch (err) { box.textContent = err.message; }
+}
+
+// An annotator's page: their assignments in this task, the rejected ones first
+function myAssignments() {
+  const box = h('div', { class: 'mine' }, h('h3', {}, 'My assignments'), h('p', { class: 'muted' }, 'Loading ...'));
+  api('assignments/mine').then(({ assignments }) => {
+    const here = assignments.filter((r) => r.task === state.task);
+    box.replaceChildren(h('h3', {}, 'My assignments'), here.length ? h('table', { class: 'users assign' },
+      h('tr', {}, h('th', {}, 'Workspace'), h('th', {}, 'Progress'), h('th', {}, 'Deadline'), h('th', {}, '')),
+      ...here.map((r) => h('tr', { class: r.late ? 'late' : '' },
+        h('td', {}, h('b', {}, r.workspace), r.note ? h('div', { class: 'muted' }, r.note) : null),
+        h('td', {}, progress(r), r.counts.todo + r.counts.rejected ? h('div', { class: 'muted' }, `${r.counts.todo + r.counts.rejected} to do, ${r.saved} saved`) : null),
+        h('td', {}, when(r.deadline), h('div', { class: r.late ? 'error' : 'muted' }, timeLeft(r))),
+        h('td', { style: 'text-align:right' }, r.instance ? h('button', { class: 'btn small primary', onclick: () => { location.hash = `#/${state.task}/ws/` + encodeURIComponent(r.instance); } }, 'Open') : null))))
+      : h('p', { class: 'muted' }, `Nothing assigned to you in ${taskTitle(state.task)}.`));
+  }).catch((err) => { box.replaceChildren(h('p', { class: 'error' }, err.message)); });
+  return box;
+}
+
+function noAccessView() {
+  return h('div', { style: 'height:100%' }, header('NO ACCESS'),
+    h('div', { class: 'task-page' }, h('h2', {}, `Welcome, ${state.user.name}.`),
+      h('p', { class: 'muted' }, 'You have no access to a workspace yet. Ask an administrator to give you a role (annotator, reviewer or manager).'),
+      h('button', { class: 'btn', style: 'margin-top:12px', onclick: async () => { state.user = (await api('me')).user; await start(); } }, 'Check again')));
 }
 
 // ------------------------------------------------------------------ tasks
@@ -211,14 +351,15 @@ function workspaceTree() {
   const bottom = h('div', { class: 'side-part others' }, h('h4', {}, 'OTHER WORKSPACES'),
     h('p', { class: 'muted hint' }, 'Other tasks, or from an older Jelibox. Copy one here to annotate it for this task: its pictures are shared, not copied.'));
   side.append(top, bottom);
-  if (!mine.length) top.append(h('p', { class: 'muted', style: 'margin:10px' }, `No workspace in ${taskTitle(state.task)} yet. Use "+ Add Workspace", or copy one from below.`));
+  if (!mine.length) top.append(h('p', { class: 'muted', style: 'margin:10px' }, state.user.admin ? `No workspace in ${taskTitle(state.task)} yet. Use "+ Add Workspace", or copy one from below.`
+    : `None of your workspaces has ${taskTitle(state.task)} annotations.`));
   if (!others.length) bottom.append(h('p', { class: 'muted', style: 'margin:10px' }, 'None.'));
   for (const ws of others) {
     bottom.append(h('div', { class: 'ws' }, h('div', { class: 'ws-row other' },
       h('span', { class: 'name' }, ws.name),
       h('span', { class: 'chips' }, (ws.tasks || []).length ? ws.tasks.map((t) => h('i', { class: 'chip', style: `--task:${(taskOf(t) || {}).color || '#888'}`, title: taskTitle(t) }, taskTitle(t).replace('Object ', '').replace('Image ', '')))
         : h('i', { class: 'chip none' }, 'no task')),
-      h('button', { class: 'btn small', title: `Annotate ${ws.name} for ${taskTitle(state.task)} too`, onclick: () => copyToTask(ws) }, 'Copy here'))));
+      can(ws, 'manage') ? h('button', { class: 'btn small', title: `Annotate ${ws.name} for ${taskTitle(state.task)} too`, onclick: () => copyToTask(ws) }, 'Copy here') : null)));
   }
   const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
   for (const ws of mine) {
@@ -232,12 +373,12 @@ function workspaceTree() {
           render();
         },
       }, h('span', { class: 'caret' }, open ? '▾' : '▸'), h('span', { class: 'name' }, ws.name),
-        h('button', { class: 'icon', title: 'Add a dataset to this workspace', onclick: stop(() => addWorkspace(ws.name)) }, '+'),
-        h('button', { class: 'icon danger', title: 'Delete this workspace', onclick: stop(() => confirmDelete(ws.name)) }, '🗑'),
+        can(ws, 'manage') ? h('button', { class: 'icon', title: 'Add a dataset to this workspace', onclick: stop(() => addWorkspace(ws.name)) }, '+') : null,
+        state.user.admin ? h('button', { class: 'icon danger', title: 'Delete this workspace', onclick: stop(() => confirmDelete(ws.name)) }, '🗑') : null,
         h('span', { class: 'count' }, ws.counted ? ws.images : '')),
       open ? ws.instances.map((i) => h('div', { class: 'inst-row', title: 'Open in the annotation editor', onclick: () => { location.hash = `#/${state.task}/ws/` + encodeURIComponent(i.name); } },
         h('span', { class: 'name' }, i.name),
-        h('button', { class: 'icon danger', title: 'Delete this dataset', onclick: stop(() => confirmDelete(ws.name, i.name)) }, '🗑'),
+        can(ws, 'manage') ? h('button', { class: 'icon danger', title: 'Delete this dataset', onclick: stop(() => confirmDelete(ws.name, i.name)) }, '🗑') : null,
         h('span', { class: 'count' }, i.images == null ? 'not counted' : i.images))) : null));
   }
   return side;
@@ -489,19 +630,25 @@ function header(small, ...middle) {
 }
 
 function workspacesView() {
-  const analyzable = state.workspaces.some((w) => w.name === state.selected && (w.tasks || []).includes(state.task));
+  const analyzable = state.workspaces.some((w) => w.name === state.selected && (w.tasks || []).includes(state.task) && can(w, 'manage'));
   return h('div', { style: 'height:100%' },
     header('WORKSPACES',
       h('button', { class: 'task-chip', style: `--task:${(taskOf(state.task) || {}).color}`, title: 'Choose another task', onclick: () => { location.hash = ''; } }, '◂ ' + taskTitle(state.task)),
-      state.task === 'classification' || state.task === 'pose' ? null : h('button', { class: 'btn', onclick: chooseMode }, 'Mode: ' + modeTitle()),
-      h('button', { class: 'btn', onclick: refresh }, 'Refresh'),
-      h('button', { class: 'btn primary', onclick: () => addWorkspace(null) }, '+ Add Workspace'),
-      h('button', {
+      state.task === 'classification' || state.task === 'pose' || !state.user.admin ? null : h('button', { class: 'btn', onclick: chooseMode }, 'Mode: ' + modeTitle()),
+      state.user.manager || state.user.admin ? h('button', { class: 'btn', onclick: refresh }, 'Refresh') : null,
+      state.user.admin ? h('button', { class: 'btn primary', onclick: () => addWorkspace(null) }, '+ Add Workspace') : null,
+      !(state.user.manager || state.user.admin) ? null : h('button', {
         class: 'btn', disabled: !analyzable, title: analyzable ? `Charts and numbers of "${state.selected}"` : 'Select a workspace first',
         onclick: () => openAnalyze(state.selected),
-      }, 'Analyze')),
+      }, 'Analyze'),
+      (() => {
+        const ws = state.workspaces.find((w) => w.name === state.selected && (w.tasks || []).includes(state.task));
+        return ws && can(ws, 'manage') ? h('button', { class: 'btn', title: `Give pictures of "${ws.name}" to annotators, with a deadline`, onclick: () => assignmentsDialog(ws.name) }, 'Assignments') : null;
+      })()),
     h('div', { class: 'shell' }, workspaceTree(),
-      h('div', { class: 'stage' }, monitorPanel(), h('div', { class: 'welcome' },
+      h('div', { class: 'stage' }, monitorPanel(),
+        Object.values(state.user.roles || {}).some((r) => r.includes('annotator')) ? myAssignments() : null,
+        h('div', { class: 'welcome' },
         h('img', { src: '/static/jelibox.svg', alt: '' }), h('h1', {}, 'Jelibox'),
         h('p', {}, 'Soft to use. Sharp on every object.'),
         h('p', {}, 'Select a workspace on the left, then pick a dataset to start annotating.')))));
@@ -551,6 +698,7 @@ function render() {
       loadMode();                                                     // the Label Assistant mode of this task
     }
   }
+  if (!state.user.admin && !Object.keys(state.user.roles || {}).length) { app.replaceChildren(noAccessView()); return; }
   if (!task) { app.replaceChildren(taskPicker()); return; }
   if (route[2]) {
     const instance = decodeURIComponent(route[2]);

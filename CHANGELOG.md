@@ -9,6 +9,16 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
+### Changed
+
+- **Roles per workspace (breaking).** Accounts get roles per workspace from the administrator (Users > Roles): annotator, reviewer, manager, combined like Discord roles. An account sees only the workspaces it has a role in; one without any role sees "no access yet". **After the update, accounts that are not administrators have no role until the administrator gives them one.** Only the administrator makes new workspaces, deletes workspaces and changes the Label Assistant mode; the server checks every call.
+
+### Added
+
+- **Assignments with a deadline.** A manager gives an annotator a number of pictures of a task with a deadline and a note, and can extend, move or cancel it; late ones are marked red. Annotators see My assignments, only their own pictures in the editor, and Submit for review.
+- **Review.** Reviewers (and managers) go through the submitted pictures with To review: correct, Approve (Y) or Reject with a note, which sends the picture back to its annotator.
+- **Activity log and team numbers.** Every save, submit, approval and rejection is logged; the Assignments window shows per account the pictures saved, submitted, approved, rejected, hours worked and pictures per hour.
+
 ## [3.2.0] - 2026-12-23
 
 ### Added

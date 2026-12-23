@@ -69,7 +69,7 @@ def routes(guard, jobs, base_dir):
         if error:
             return error
         kept = cache.get(request.path_params["token"])
-        if kept is None:
+        if kept is None or not guard.access.can(user, kept.workspace, "manage"):
             return fail("This analysis is no longer open. Analyze the workspace again.", 404)
         try:
             size, mode, limit = view_of(await body_of(request))
@@ -82,7 +82,7 @@ def routes(guard, jobs, base_dir):
         if error:
             return error
         kept = cache.get(request.path_params["token"])
-        if kept is None:
+        if kept is None or not guard.access.can(user, kept.workspace, "manage"):
             return fail("This analysis is no longer open. Analyze the workspace again.", 404)
         body = await body_of(request)
         try:
@@ -98,7 +98,7 @@ def routes(guard, jobs, base_dir):
             return error
         token = request.path_params["token"]
         kept = cache.get(token)
-        if kept is None:
+        if kept is None or not guard.access.can(user, kept.workspace, "manage"):
             return fail("This analysis is no longer open. Analyze the workspace again.", 404)
         try:
             size, mode, limit = view_of(await body_of(request))

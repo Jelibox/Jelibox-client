@@ -85,7 +85,7 @@ The installer prints the address; the page after sign-in also works on a phone-s
 
 ![The Jelibox sign-in page](assets/web-login.png)
 
-**Sign in.** The first time, the user is `admin` and the password is `admin`; the page makes you choose a new password straight away. The admin adds other people with the **Users** button. Everybody who signs in sees every workspace (there are no per-workspace roles). Passwords are stored as PBKDF2 hashes in `configs/_users.json`.
+**Sign in.** The first time, the user is `admin` and the password is `admin`; the page makes you choose a new password straight away. The admin adds other people with the **Users** button and gives them **roles per workspace** there (see [Roles and assignments](#roles-and-assignments)): an account sees only the workspaces it has a role in, and one without any role sees "no access yet". Passwords are stored as PBKDF2 hashes in `configs/_users.json`, the roles in `configs/_access.json`.
 
 **What works.**
 
@@ -135,7 +135,7 @@ Ask Claude Code to do annotation work for you and check the result afterwards: "
 
 Claude Code can **list datasets and pictures, read annotations, look at a picture, a crop or a contact sheet** (many pictures in one image, the cheapest way to look), run **find suspects** (duplicate boxes, two classes on one object, tiny or sliver boxes, size outliers: no pictures needed), and annotate with Jelibox's own detector (**auto-annotate** with YOLO-World text prompts or the workspace's trained model: precise boxes, pictures with nothing found are left alone) or box by box. It can never delete datasets, train, export, or change classes, tags, users or settings through Jelibox.
 
-**Code and pages.** Claude can also write and run code to help (analysis, converting, charts) with `temp/claude-work` as its working folder, and make a self-contained HTML page (a chart, a report) that the chat offers to open in a sandboxed window (`temp/claude-work/artifacts`; the page can run scripts but cannot reach this site or the network). **This is real code execution on the server, for everyone signed in to Jelibox**, as the user that runs Jelibox: the folder is where Claude works, not a wall. The administrator can switch it off under **Users > Claude Code**; then Claude has only Jelibox's annotation tools.
+**Code and pages.** Claude can also write and run code to help (analysis, converting, charts) with `temp/claude-work` as its working folder, and make a self-contained HTML page (a chart, a report) that the chat offers to open in a sandboxed window (`temp/claude-work/artifacts`; the page can run scripts but cannot reach this site or the network). **This is real code execution on the server, for every manager of a workspace (and the administrator)**, as the user that runs Jelibox: the folder is where Claude works, not a wall. The administrator can switch it off under **Users > Claude Code**; then Claude has only Jelibox's annotation tools.
 
 **Nothing Claude annotates is final.** Every annotation Claude saves through Jelibox goes into a *run* (who, why, when). In the editor the **Review** button counts the pictures waiting for your check, the picture list marks them, and a box above the split tag offers **Accept**, **Revert** (the old annotations come back) and **Next**. The review dialog accepts or reverts a whole run at once. A picture you edited after Claude is never reverted over your work, Claude cannot approve its own run, and its pictures do not teach SAM 2 until you accepted them. Claude is told to change annotations only this way and to do a small preview first, to look at its own result, and to say what it is unsure about; with code switched on that rule is an instruction, not a lock. The model download of YOLO-World still needs your yes.
 
@@ -310,6 +310,25 @@ One workspace can hold several tasks. Its pictures stay in one place and are nev
 
 **Updating from 2.x.** The first start of 3.0 moves the annotations to the new folders by itself: a workspace with boxes becomes Object Detection, one with polygons Object Segmentation, one with both gets both (nothing is lost). Split tags, Claude's runs and trained models move along. Every object is counted before and after; only when the numbers match are `vocdataset/` and `YOLOdataset/` zipped to `backup/annotations-v2.zip` and deleted, otherwise they are left as they are and the server log says why.
 
+## Roles and assignments
+
+Roles work like Discord roles: the administrator (the `admin` account and any account made an administrator) gives an account one or more roles **per workspace** under **Users > Roles**, and its rights add up. The administrator needs no role and may do everything, and is the only one who makes accounts, new workspaces and deletes workspaces.
+
+| | Annotator | Reviewer | Manager |
+|---|---|---|---|
+| Pictures in the editor | only those assigned to them | all | all |
+| Annotate | their own, while to do or rejected | corrections while reviewing | everything |
+| Submit for review / approve or reject | submit | approve, reject with a note | approve, reject |
+| Assignments, classes, import, delete pictures, Train, Export, Analyze, Auto-annotate, Stream, Claude | - | - | yes |
+
+Every rule is checked by the server on every call; the page only hides what a role cannot use.
+
+**Assignments.** A manager selects a workspace and presses **Assignments**: choose an annotator, how many pictures and a deadline (and a note). The pictures are taken in order from those of the task that have no label and are in no other assignment. The list shows each assignment's progress and time left; one past its deadline turns red (nothing is locked), and the manager can **Extend** it, **Move** the pictures not done yet to another annotator, or **Cancel** it (its pictures are free again, what was saved stays). An annotator sees **My assignments** on the workspace page (rejected work first); the editor shows only their pictures, and **Submit for review** sends the ones they saved. A submitted picture is read-only for them.
+
+**Review.** A reviewer or manager presses **To review (N)** in the editor: only the submitted pictures are listed, with who made them. Fix small things yourself and **Approve** (`Y`), or **Reject** with a note: the picture goes back to its annotator, marked ✗ with your note. Every save, submit, approve and reject is written to `annotations/log/<workspace>/<task>.jsonl`, and the **Team** part of the Assignments window shows per account the pictures saved, submitted, approved and rejected, the hours worked (time between saves; a pause over 10 minutes is left out) and pictures per hour.
+
+**Updating to 4.0.** Accounts that are not administrators have **no role** after the update, so they see no workspace until the administrator gives them roles.
+
 ## Workspace Structure
 
 Jelibox keeps data, annotations, and models separated by workspace and task. Images are
@@ -326,6 +345,9 @@ models/_huggingface/                      LocateAnything-3B download (shared by 
 models/_detectors/                        Detector weights fetched for the Custom Model mode
 configs/<workspace>.json                  The tasks of the workspace: classes and Label Assistant settings of each
 configs/_users.json                       Web version: accounts (password hashes)
+configs/_access.json                      Roles per workspace (see Roles and assignments)
+annotations/assignments/<workspace>.json  Assignments: annotator, deadline, the status of every picture
+annotations/log/<workspace>/<task>.jsonl  Activity log: saves, submits, approvals, rejections
 backup/annotations-v2.zip                 The 2.x annotation folders, after the 3.0 update moved them
 temp/downloads/                           Web version: exports waiting to be downloaded (removed after a few hours)
 temp/stream/                              Videos uploaded or downloaded for Stream (Clear cache empties it)

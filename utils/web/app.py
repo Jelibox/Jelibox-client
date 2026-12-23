@@ -18,7 +18,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from .. import assistant_modes, tasks, workspace_counts, workspace_manager
 from .. import workspace_config as wcfg
-from . import agent_api, analysis_api, chat_api, assistant_api, editor_api, export_api, stream_api, sysmon, workspaces_api
+from . import (agent_api, analysis_api, assignments_api, chat_api, assistant_api, editor_api, export_api, stream_api, sysmon,
+               workspaces_api)
 from .editing import task_from
 from .workspaces_api import change_lock
 from .exporting import Downloads
@@ -26,6 +27,7 @@ from .streaming import Streams
 from .training import TrainingManager
 from .importing import Uploads
 from .jobs import JobManager
+from .access import OPEN, RULES, WS_RIGHTS, Access
 from .agent_tokens import AgentTokens
 from .chat_agent import Chats, Settings
 from .users import LoginThrottle, UserError, UserStore
@@ -65,6 +67,7 @@ async def body_of(request):
 def create_app(users_path=None, base_dir=BASE_DIR):
     store = UserStore(users_path or os.path.join(base_dir, "configs", "_users.json"))
     agent_tokens = AgentTokens()
+    access = Access(os.path.join(os.path.dirname(store.path), "_access.json"), base_dir)
     chats = Chats(Settings(os.path.join(os.path.dirname(store.path), "_claude.json")), agent_tokens, base_dir)
     throttle = LoginThrottle()
     jobs = JobManager()
@@ -104,7 +107,31 @@ def create_app(users_path=None, base_dir=BASE_DIR):
             return None, fail("Choose a new password first.", 403, must_change=True)
         if admin and not user["admin"]:
             return None, fail("Only an administrator can do this.", 403)
-        return user, None
+        refused = check_rule(request, user)
+        return (None, refused) if refused else (user, None)
+
+    def check_rule(request, user):
+        """The rights table of access.RULES for this route: None when the account may go on, else the error."""
+        if user["admin"]:
+            return None
+        route = request.scope.get("route")
+        rule = RULES.get((getattr(route, "path", None), request.method if request.method != "HEAD" else "GET"))
+        if rule in ("signed", "handler"):
+            return None
+        if rule == "any_manager":
+            return None if access.any_manager(user) else fail("Only a manager can do this.", 403)
+        if rule in WS_RIGHTS:
+            params = request.path_params
+            name = params.get("name") if route.path.startswith("/api/workspaces/") else None
+            name = name or workspace_manager.workspace_name_for(params.get("instance", ""))
+            if access.can(user, name, rule):
+                return None
+            if not access.can(user, name, "view"):
+                return fail("You have no access to this workspace.", 404)
+            return fail({"annotate": "Your role in this workspace cannot annotate.", "review": "Only a reviewer can do this.",
+                         "manage": "Only a manager of this workspace can do this."}[rule], 403)
+        return fail("Only an administrator can do this.", 403)
+    guard.access = access                                          # for the routes that find their workspace themselves
 
     def set_session(response, name):
         response.set_cookie(COOKIE, store.make_token(name), max_age=7 * 24 * 3600, httponly=True, samesite="strict",
@@ -123,7 +150,7 @@ def create_app(users_path=None, base_dir=BASE_DIR):
             throttle.failed(key)
             return fail("Wrong user name or password.", 401)
         throttle.succeeded(key)
-        response = JSONResponse({"user": user})
+        response = JSONResponse({"user": with_roles(user)})
         set_session(response, user["name"])
         return response
 
@@ -132,9 +159,12 @@ def create_app(users_path=None, base_dir=BASE_DIR):
         response.delete_cookie(COOKIE, path="/")
         return response
 
+    def with_roles(user):
+        """The account and its roles per workspace (the page shows what it may use)."""
+        return {**user, "roles": access.of_user(user["name"]), "manager": access.any_manager(user)} if user else None
+
     async def me(request):
-        user = user_of(request)
-        return JSONResponse({"user": user})
+        return JSONResponse({"user": with_roles(user_of(request))})
 
     async def change_password(request):
         user = user_of(request)
@@ -149,7 +179,7 @@ def create_app(users_path=None, base_dir=BASE_DIR):
             await run_in_threadpool(store.set_password, user["name"], str(data.get("new", "")))
         except UserError as exc:
             return fail(str(exc))
-        response = JSONResponse({"user": store.get(user["name"])})
+        response = JSONResponse({"user": with_roles(store.get(user["name"]))})
         set_session(response, user["name"])                       # the old cookie died with the old epoch
         return response
 
@@ -178,6 +208,7 @@ def create_app(users_path=None, base_dir=BASE_DIR):
                 if name.lower() == user["name"].lower():
                     return fail("You cannot delete your own account.")
                 await run_in_threadpool(store.delete, name)
+                await run_in_threadpool(access.forget_user, name)
             else:                                                  # reset: the person must pick a new one at next login
                 data = await body_of(request)
                 await run_in_threadpool(store.set_password, name, str(data.get("password", "")), True)
@@ -185,15 +216,37 @@ def create_app(users_path=None, base_dir=BASE_DIR):
             return fail(str(exc))
         return JSONResponse({"ok": True})
 
+    async def user_roles(request):
+        """The roles of an account in every workspace (GET), or in one: {workspace, roles} (PUT)."""
+        user, error = guard(request, admin=True)
+        if error:
+            return error
+        name = request.path_params["name"]
+        target = store.get(name)
+        if target is None:
+            return fail("That user does not exist.", 404)
+        if request.method == "PUT":
+            data = await body_of(request)
+            workspace = str(data.get("workspace", ""))
+            if workspace not in workspace_manager.list_workspaces():
+                return fail("That workspace does not exist.")
+            roles = data.get("roles") if isinstance(data.get("roles"), list) else []
+            await run_in_threadpool(access.set_roles, target["name"], workspace, roles)
+        return JSONResponse({"user": target["name"], "admin": target["admin"], "roles": access.of_user(target["name"]),
+                             "workspaces": sorted(workspace_manager.list_workspaces())})
+
     # ---------------------------------------------------------------- workspaces
-    def workspace_rows():
+    def workspace_rows(user):
         rows = []
-        for name, instances in workspace_manager.list_workspaces().items():
+        listed = workspace_manager.list_workspaces()
+        for name in access.visible(user, list(listed)):
+            instances = listed[name]
             stats = workspace_counts.get_or_empty(name)
             rows.append({
                 "name": name, "images": stats["images"], "counted": stats["counted"], "tasks": wcfg.tasks_of(name),
                 "instances": [{"name": inst, "images": workspace_counts.instance_images(name, inst)}
                               for inst in instances],
+                "roles": sorted(access.rights(user, name)),
             })
         return rows
 
@@ -201,14 +254,14 @@ def create_app(users_path=None, base_dir=BASE_DIR):
         user, error = guard(request)
         if error:
             return error
-        return JSONResponse({"workspaces": await run_in_threadpool(workspace_rows)})
+        return JSONResponse({"workspaces": await run_in_threadpool(workspace_rows, user)})
 
     async def recount(request):
         user, error = guard(request)
         if error:
             return error
         await run_in_threadpool(workspace_counts.recount_all)
-        return JSONResponse({"workspaces": await run_in_threadpool(workspace_rows)})
+        return JSONResponse({"workspaces": await run_in_threadpool(workspace_rows, user)})
 
     # ---------------------------------------------------------------- modes
     def modes_payload(task):
@@ -280,6 +333,7 @@ def create_app(users_path=None, base_dir=BASE_DIR):
         Route("/api/password", change_password, methods=["POST"]),
         Route("/api/users", users, methods=["GET", "POST"]),
         Route("/api/users/{name}", user_item, methods=["DELETE", "POST"]),
+        Route("/api/users/{name}/roles", user_roles, methods=["GET", "PUT"]),
         Route("/api/workspaces", workspaces),
         Route("/api/workspaces/recount", recount, methods=["POST"]),
         Route("/api/mode", modes, methods=["GET", "PUT"]),
@@ -288,6 +342,7 @@ def create_app(users_path=None, base_dir=BASE_DIR):
         *workspaces_api.routes(guard, jobs, uploads, base_dir),
         *analysis_api.routes(guard, jobs, base_dir),
         *editor_api.routes(guard, base_dir),
+        *assignments_api.routes(guard, base_dir, store),
         *assistant_api.routes(guard, jobs, base_dir),
         *agent_api.routes(guard, jobs, base_dir, agent_tokens),
         *chat_api.routes(guard, base_dir, chats),
@@ -298,6 +353,7 @@ def create_app(users_path=None, base_dir=BASE_DIR):
     ]
     app = Starlette(routes=routes, middleware=[Middleware(SecurityHeaders)])
     app.state.store = store
+    app.state.access = access
     app.state.agent_tokens = agent_tokens
     app.state.chats = chats
     app.state.trainer = trainer

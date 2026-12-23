@@ -82,6 +82,8 @@ def routes(guard, jobs, base_dir, tokens):
             for name, instances in wm.list_workspaces().items():
                 if user.get("agent") and not AgentTokens.allows(user["agent"], name):
                     continue
+                if not user.get("agent") and not guard.access.can(user, name, "manage"):
+                    continue
                 for instance in instances:
                     for task in [t for t in wcfg.tasks_of(name) if t in tasks.READY]:
                         ws = Workspace(base_dir, instance, task)
@@ -298,7 +300,7 @@ def routes(guard, jobs, base_dir, tokens):
         if error:
             return error
         found = jobs.get(request.path_params["id"])
-        if found is None:
+        if found is None or not (user["admin"] or found.user == user["name"]):    # someone else's job: not there
             return fail("No such job.", 404)
         if request.method == "POST":
             found.cancel()

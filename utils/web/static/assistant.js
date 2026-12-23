@@ -71,6 +71,7 @@ export async function runAutoAnnotate(ed) {
 }
 
 export function inferDialog(ed) {
+  if (!ed.can('manage')) { runInfer(ed); return; }               // the whole dataset is a manager's job
   let scope = 'single';
   try { scope = localStorage.getItem('jelibox-infer-scope') === 'all' ? 'all' : 'single'; } catch (e) { /* private mode */ }
   const body = h('div', {});
@@ -94,7 +95,7 @@ export function inferDialog(ed) {
 export function runAssist(ed) {
   let scope = 'single';
   try { scope = localStorage.getItem('jelibox-infer-scope') === 'all' ? 'all' : 'single'; } catch (e) { /* private mode */ }
-  return scope === 'all' ? runAutoAnnotate(ed) : runInfer(ed);
+  return scope === 'all' && ed.can('manage') ? runAutoAnnotate(ed) : runInfer(ed);
 }
 
 // ------------------------------------------------------------------ settings window

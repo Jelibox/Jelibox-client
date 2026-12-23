@@ -12,6 +12,7 @@ from starlette.routing import Route
 from ..assistant_providers import AssistantError
 from . import assistant
 from .editing import EditError, Workspace, task_from
+from .editor_api import limit
 
 
 def fail(message, status=400, **extra):
@@ -34,6 +35,7 @@ def routes(guard, jobs, base_dir):
             return error
         try:
             ws = await run_in_threadpool(Workspace, base_dir, request.path_params["instance"], task_from(request))
+            limit(ws, user, guard.access)                           # Infer only on a picture this account may open
             result = await run_in_threadpool(work, ws, user)
         except assistant.Busy as exc:
             return fail(str(exc), 409, busy=True)

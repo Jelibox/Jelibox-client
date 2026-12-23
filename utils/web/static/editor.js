@@ -27,7 +27,11 @@ export function openEditor(root, instance, env) {
     agent: {},                                  // pictures an AI agent wrote that nobody reviewed yet: name -> run id
     tag: null, tagCounts: null,                 // the picture's split tag (train / valid / test) and the counts of this dataset
     skeleton: null, placing: null,              // Pose: the workspace's skeleton; placing = {box, k}: the next click puts point k
+    rights: null,                               // what this account may do here (access.py); null = everything
+    assigned: null, readOnly: false,            // an annotator: {picture: {status, note}}; a submitted picture is read-only
+    queue: null, reviewing: false,              // a reviewer: the submitted pictures ({picture: row}); reviewing = list only those
   };
+  const can = (right) => !S.rights || S.rights.includes(right);
   const isPose = env.task === 'pose';
   let saveChain = Promise.resolve(true);
   let frame = 0;
@@ -50,6 +54,10 @@ export function openEditor(root, instance, env) {
   const bMode = hb('Mode', () => toggleMode(), { title: 'Switch between box and polygon (M)' });
   bMode.hidden = env.task !== 'segmentation';                 // polygons belong to Object Segmentation only
   const bMask = hb('ZeroFill: OFF', () => toggleMask(), { title: 'Black out regions of the picture (written to the file when you leave it)' });
+  const bSubmit = hb('Submit for review', () => submitWork(), { cls: 'primary', title: 'Send the pictures you saved to the reviewer' });
+  bSubmit.hidden = true;
+  const bQueue = hb('To review', () => toggleReview(), { title: 'Only the pictures annotators submitted: approve or reject them (Y approves)' });
+  bQueue.hidden = true;
   const bClaude = hb('Claude', () => openChat(ed), { title: 'Ask Claude to annotate or check this dataset (runs the Claude Code that is signed in on the server)' });
   // locked while Claude Code is not installed / not signed in on the server
   api('claude').then((c) => {
@@ -67,7 +75,7 @@ export function openEditor(root, instance, env) {
     hb('◀ Prev', () => step(-1), { title: 'A or ←' }), hb('Next ▶', () => step(1), { title: 'D or →' }),
     bUndo, bRedo, hb('Repeat', () => repeat(), { title: 'Copy the annotations of the previous picture here (E)' }),
     hb('Delete', () => deleteImage(), { cls: 'danger', title: 'Delete this picture and its annotations (Del)' }),
-    bMode, bMask,
+    bMode, bMask, bSubmit, bQueue,
     h('div', { class: 'spacer' }),
     hb('Infer', () => inferDialog(ed), { cls: 'primary', title: 'Label this picture or the whole dataset with the Label Assistant (G)' }),
     hb('Label Assistant', () => settingsDialog(ed), { title: 'Settings of the Label Assistant mode chosen on the workspace page' }),
@@ -88,13 +96,15 @@ export function openEditor(root, instance, env) {
     title: `Tag this picture ${key}. Click it again to take the tag off.` }, label));
   const tagNote = h('div', { class: 'ed-tagnote' });
   const agentBox = h('div', { class: 'ed-agent', hidden: true });
+  const assignBox = h('div', { class: 'ed-agent ed-assign', hidden: true });
+  const reviewBox = h('div', { class: 'ed-agent ed-assign', hidden: true });
   const kptList = h('div', { class: 'ed-kpts' });
   const kptSec = h('div', { hidden: !isPose },
     h('div', { class: 'ed-sec' }, h('span', {}, 'KEYPOINTS'), h('span', { class: 'spacer' }),
       h('button', { class: 'btn small', title: 'Names of the points, the lines between them and the mirror pairs', onclick: () => skeletonDialog() }, 'Skeleton')),
     kptList);
   const left = h('div', { class: 'ed-left' },
-    agentBox,
+    assignBox, reviewBox, agentBox,
     h('div', { class: 'ed-sec' }, h('span', {}, 'SPLIT TAG')),
     h('div', { class: 'ed-tags' }, ...tagButtons), tagNote,
     h('div', { class: 'ed-sec' }, h('span', {}, 'CLASSES'), h('span', { class: 'spacer' }),
@@ -123,6 +133,97 @@ export function openEditor(root, instance, env) {
 
   root.append(h('div', { class: 'ed' }, header, h('div', { class: 'ed-body' }, left, stage, right), status));
 
+  // buttons of what this account's role may not do are taken away (the server refuses them anyway)
+  function applyRights() {
+    const manage = can('manage');
+    for (const b of header.querySelectorAll('button')) {
+      const label = b.textContent;
+      if (['Delete', 'Label Assistant', 'Stream', 'Train', 'Export Model', 'Export Dataset'].includes(label)) b.hidden = !manage;
+    }
+    bMask.hidden = !manage; bClaude.hidden = !manage; bAgent.hidden = !can('review');
+    for (const b of left.querySelectorAll('.ed-sec .btn')) if (b !== textBtn) b.hidden = !manage;    // classes + / -, Skeleton
+    for (const b of tagButtons) b.disabled = !manage;
+    bSubmit.hidden = !S.assigned;
+    bQueue.hidden = !can('review');
+  }
+
+  // ---- review: the submitted pictures of this dataset, approve or reject with a note
+  async function loadQueue() {
+    if (!can('review')) return;
+    try {
+      const { queue } = await api(`ws/${enc(S.instance)}/review`);
+      S.queue = Object.fromEntries(queue.map((r) => [r.picture, r]));
+    } catch (err) { S.queue = {}; }
+    const n = Object.keys(S.queue).length;
+    bQueue.textContent = S.reviewing ? `Reviewing (${n} left) - show all` : `To review (${n})`;
+    bQueue.classList.toggle('primary', n > 0 || S.reviewing);
+    renderImages(); renderAssign(); renderReview();
+  }
+  function toggleReview() {
+    S.reviewing = !S.reviewing;
+    loadQueue().then(() => { if (S.reviewing) nextInQueue(true); });
+  }
+  function nextInQueue(includeCurrent) {
+    const names = S.images.filter((n) => S.queue && S.queue[n]);
+    if (!names.length) { say('Nothing waits for review.'); S.reviewing = false; loadQueue(); return; }
+    const i = S.images.indexOf(names.find((n) => (includeCurrent ? S.images.indexOf(n) >= S.idx : S.images.indexOf(n) > S.idx)) || names[0]);
+    if (i !== S.idx || !includeCurrent) go(i);
+  }
+  function renderReview() {
+    const row = S.queue && S.name ? S.queue[S.name] : null;
+    reviewBox.hidden = !row;
+    if (!row) return;
+    reviewBox.replaceChildren(h('div', { class: 'ed-agent-title' }, `Submitted by ${row.annotator}`),
+      h('div', { class: 'ed-tagnote' }, (row.saved_by && row.saved_by !== row.annotator ? `Last saved by ${row.saved_by}. ` : '')
+        + 'Fix small things yourself, then approve; or reject it with a note and it goes back.'),
+      h('div', { class: 'ed-tags' },
+        h('button', { class: 'btn small primary', title: 'Y', onclick: () => decide('approve') }, 'Approve'),
+        h('button', { class: 'btn small danger', onclick: () => rejectDialog() }, 'Reject')));
+  }
+  async function decide(decision, note = '') {
+    if (!S.queue || !S.queue[S.name]) return;
+    if (S.dirty && !(await saveNow())) return;                 // your corrections first
+    try {
+      await api(`ws/${enc(S.instance)}/review/${enc(S.name)}`, 'POST', { decision, note });
+      say(decision === 'approve' ? 'Approved.' : 'Rejected: it went back to the annotator.');
+      await loadQueue();
+      if (S.reviewing) nextInQueue(false);
+    } catch (err) { say(err.message); }
+  }
+  function rejectDialog() {
+    const note = h('textarea', { rows: 3, maxlength: 500, placeholder: 'What to fix, e.g. the box misses the tail', style: 'width:100%' });
+    const body = h('div', {}, h('label', {}, 'Note for the annotator'), note);
+    const overlay = dialog('Reject', body);
+    body.append(h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => overlay.remove() }, 'Cancel'),
+      h('button', { class: 'btn danger', onclick: () => { if (!note.value.trim()) { note.focus(); return; } overlay.remove(); decide('reject', note.value); } }, 'Reject')));
+    note.focus();
+  }
+
+  // ---- an annotator's assignment: the status of the open picture, and Submit
+  const STATUS_TEXT = { todo: 'To do', submitted: 'Submitted: waiting for review (read-only)', approved: 'Approved (read-only)', rejected: 'Rejected: fix it and submit again' };
+  function renderAssign() {
+    const a = S.assigned && S.name ? S.assigned[S.name] : null;
+    assignBox.hidden = !a;
+    const mine = !!a && ['todo', 'rejected'].includes(a.status), inQueue = !!(S.queue && S.queue[S.name]);
+    S.readOnly = !!S.name && !can('manage') && !mine && !(can('review') && inQueue);
+    if (!a) return;
+    const left = Object.values(S.assigned).filter((p) => p.status === 'todo' || p.status === 'rejected').length;
+    assignBox.replaceChildren(h('div', { class: 'ed-agent-title' }, STATUS_TEXT[a.status] || a.status),
+      ...(a.note ? [h('div', {}, `Reviewer: ${a.note}`)] : []),
+      h('div', { class: 'ed-tagnote' }, `${left} of ${Object.keys(S.assigned).length} picture(s) still to do. Save them, then press Submit for review.`));
+  }
+  const readOnlyText = () => (S.assigned && S.assigned[S.name] ? 'This picture waits for review (or is approved): it cannot be changed now.'
+    : 'Your role cannot change this picture.');
+  async function submitWork() {
+    if (S.name && !(await saveNow())) return;                 // only real edits: an untouched picture is not sent empty
+    try {
+      const res = await api(`ws/${enc(S.instance)}/submit`, 'POST', {});
+      S.assigned = res.assigned;
+      say(res.submitted ? `${res.submitted} picture(s) sent for review.` : 'Nothing to send: save a picture first (pictures already sent wait for review).');
+      renderImages(); renderAssign();
+    } catch (err) { say(err.message); }
+  }
+
   // ================================================================== small helpers
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const colorOf = (cls) => (S.classes.find((c) => c.name === cls) || S.classes[0] || { color: '#e5566d' }).color;
@@ -149,8 +250,8 @@ export function openEditor(root, instance, env) {
     clearSelection(); S.preview = []; S.maskPts = [];
     touch(false);
   }
-  function undo() { if (S.undo.length) { S.redo.push(snap()); restore(S.undo.pop()); } }
-  function redo() { if (S.redo.length) { S.undo.push(snap()); restore(S.redo.pop()); } }
+  function undo() { if (S.readOnly) return; if (S.undo.length) { S.redo.push(snap()); restore(S.undo.pop()); } }
+  function redo() { if (S.readOnly) return; if (S.redo.length) { S.undo.push(snap()); restore(S.redo.pop()); } }
 
   // An edit was made: save soon, redraw, refresh the panels.
   function touch(markDirty = true) {
@@ -174,7 +275,7 @@ export function openEditor(root, instance, env) {
   }
 
   async function doSave(always) {
-    if (!S.name || S.closed) return true;
+    if (!S.name || S.closed || S.readOnly) return true;
     if (!S.dirty && !always) return true;
     if (!S.dirty && env.task === 'classification') return true;   // leaving a picture without a class does not mark it
     if (!S.dirty && S.noMark === S.name) return true;      // an agent's annotations were reverted: leaving must not mark it as done
@@ -258,7 +359,7 @@ export function openEditor(root, instance, env) {
       S.bboxes = a.bboxes; S.polygons = a.polygons; S.version = a.version; S.masks = []; S.tag = a.tag || null; S.label = a.label || null;
       S.undo = []; S.redo = []; clearSelection(); S.preview = []; S.maskPts = []; S.dirty = false; S.saveState = 'idle'; S.noMark = null;
       try { localStorage.setItem('jelibox-last-' + S.instance, name); } catch (e) { /* private mode */ }
-      fit(); renderImages(); renderTags(); renderAgent(); updatePanels();
+      fit(); renderImages(); renderTags(); renderAgent(); renderAssign(); renderReview(); updatePanels();
     } catch (err) {
       say(err.message);
     } finally { S.busy = false; }
@@ -292,7 +393,7 @@ export function openEditor(root, instance, env) {
   }
 
   function renderAgent() {
-    const run = S.name && S.agent[S.name];
+    const run = S.name && S.agent[S.name] && can('review');
     agentBox.hidden = !run;
     if (!run) return;
     const n = Object.keys(S.agent).length, drop = S.deleting && S.deleting.has(S.name);
@@ -653,6 +754,7 @@ export function openEditor(root, instance, env) {
       S.drag = { type: 'pan', sx: p.sx, sy: p.sy, ox: S.view.ox, oy: S.view.oy };
       canvas.setPointerCapture(e.pointerId); e.preventDefault(); return;
     }
+    if (S.readOnly) { if (e.button === 0) say(readOnlyText()); return; }
     if (e.button === 2) { rightClick(p); return; }
     if (e.button !== 0) return;
     canvas.setPointerCapture(e.pointerId);
@@ -803,7 +905,7 @@ export function openEditor(root, instance, env) {
   }
 
   function onDouble(e) {
-    if (!S.img) return;
+    if (!S.img || S.readOnly) return;
     const p = point(e);
     if (S.maskMode) { if (S.maskPts.length) finishMask(); return; }
     if (S.mode === 'polygon' && S.preview.length) { finishPolygon(); return; }
@@ -959,7 +1061,9 @@ export function openEditor(root, instance, env) {
     S.images.forEach((name, i) => {
       if (S.filter && !name.toLowerCase().includes(S.filter)) return;
       if (S.classFilter && !hasClass(name)) return;
-      rows.push(h('div', { class: 'ed-img' + (i === S.idx ? ' on' : '') + (S.annotated.has(name) ? ' done' : '') + (S.agent[name] ? ' agent' : ''), 'data-i': i, title: S.agent[name] ? name + ' (written by Claude: check it)' : name,
+      if (S.reviewing && !(S.queue && S.queue[name])) return;
+      const st = S.assigned && S.assigned[name] ? ' st-' + S.assigned[name].status : '';
+      rows.push(h('div', { class: 'ed-img' + (i === S.idx ? ' on' : '') + (S.annotated.has(name) ? ' done' : '') + (S.agent[name] ? ' agent' : '') + st, 'data-i': i, title: S.agent[name] ? name + ' (written by Claude: check it)' : name,
         onclick: () => go(i) }, name));
     });
     imageList.replaceChildren(...rows);
@@ -1084,19 +1188,21 @@ export function openEditor(root, instance, env) {
     if (ctrl && low === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
     if (ctrl && low === 'y') { e.preventDefault(); redo(); return; }
     if (ctrl || e.altKey) return;
+    if (S.readOnly && (/^[0-9rsekbn]$/.test(low) || key === 'Delete')) { say(readOnlyText()); return; }
     if (key === 'ArrowLeft' || low === 'a') { e.preventDefault(); step(-1); }
     else if (key === 'ArrowRight' || low === 'd') { e.preventDefault(); step(1); }
     else if (low === 'r') deleteSelected();
     else if (low === 's') changeClassSelected();
     else if (low === 'e') repeat();
     else if (low === 'b') toggleForce();
+    else if (low === 'y' && S.queue && S.queue[S.name]) decide('approve');
     else if (low === 'k' && isPose) { if (S.selBox !== null) startPlacing(S.selBox); else say('Select a box first (click it).'); }
     else if (low === 'n' && isPose && S.placing) { advancePlacing(); updatePanels(); redraw(); }
     else if (low === 'm') toggleMode();
     else if (low === 'f') fit();
     else if (low === 'g') runAssist(ed);
-    else if (low === 't') openTrain(ed);
-    else if (key === 'Delete') deleteImage();
+    else if (low === 't') { if (can('manage')) openTrain(ed); }
+    else if (key === 'Delete') { if (can('manage')) deleteImage(); }
     else if (key === 'Enter') { if (S.maskMode) { if (S.maskPts.length) finishMask(); } else if (S.mode === 'polygon' && S.preview.length) finishPolygon(); }
     else if (key === 'Escape') escape();
     else if (/^[1-9]$/.test(key)) selectClass(Number(key) - 1);
@@ -1120,9 +1226,11 @@ export function openEditor(root, instance, env) {
     name: () => S.name,
     annotations: () => ({ bboxes: S.bboxes, polygons: S.polygons }),
     polygon: () => S.mode === 'polygon',
+    can: (right) => can(right),
     setLabel: (cls, advance) => setLabel(cls, advance),
     saveNow: () => saveNow(),
     apply(result) {                                        // new annotations from Infer: undoable, not yet reviewed
+      if (S.readOnly) return;
       toast(result.message);
       if (!result.added) return;
       pushUndo();
@@ -1180,9 +1288,10 @@ export function openEditor(root, instance, env) {
     try {
       const info0 = await api(`ws/${enc(instance)}`);
       S.images = info0.images; S.annotated = new Set(info0.annotated); S.classes = info0.classes; S.tagCounts = info0.tag_counts || null;
-      S.skeleton = info0.skeleton || null;
+      S.skeleton = info0.skeleton || null; S.rights = info0.rights || null; S.assigned = info0.assigned || null; applyRights();
+      await loadQueue();
       S.curClass = S.classes.length ? S.classes[0].name : null;
-      if (!S.images.length) { say('This dataset has no pictures.'); env.home(); return; }
+      if (!S.images.length) { say(can('manage') ? 'This dataset has no pictures.' : 'No picture of this dataset is assigned to you yet.'); env.home(); return; }
       renderClasses(); renderClassFilter(); renderVisibility(); resize();
       await loadAgent();
       let first = 0;

@@ -35,7 +35,7 @@ def routes(guard, base_dir, chats):
         if request.method == "PUT":
             data = await body_of(request)
             try:
-                await run_in_threadpool(settings.save, data.get("model"), data.get("code"))
+                await run_in_threadpool(settings.save, data.get("model"), data.get("code"), data.get("auto_hours"))
             except ValueError as exc:
                 return fail(str(exc))
         return JSONResponse(await run_in_threadpool(probe.status, request.query_params.get("recheck") == "1" or request.method == "PUT"))

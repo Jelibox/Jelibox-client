@@ -9,6 +9,10 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
+### Fixed
+
+- **A long job for Claude no longer stops every 60 steps.** One message was capped at 60 steps and then waited for you to say "continue", and the page showed this pause as "Claude Code reported an error / stopped (exit 1)". Claude now goes on by itself after each 60 steps until the work is done, you press **Stop**, or 8 hours have passed since your message, so you can leave a job of a thousand pictures running. An administrator changes the hours (0 = the old pause) under **Users and roles > Claude Code**. A session longer than 12 hours also no longer loses access to the Jelibox tools. Every round counts against the Claude subscription; restarting or updating the Jelibox server still stops the work.
+
 ## [4.1.0] - 2026-12-23
 
 ### Changed

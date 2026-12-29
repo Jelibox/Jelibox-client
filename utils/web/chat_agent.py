@@ -28,6 +28,9 @@ MODELS = {"": "Claude Code's default", "sonnet": "Sonnet", "opus": "Opus", "haik
 CODE_TOOLS = "Bash,Read,Write,Edit,Glob,Grep"
 KEEP_EVENTS = 600
 MAX_TURNS = 60
+AUTO_HOURS = 8                      # default: go on by itself after MAX_TURNS for this long since the person's message
+CONTINUE = ("Continue the task from where you stopped. (Jelibox sent this by itself: one message is limited to "
+            f"{MAX_TURNS} steps and the person asked for the work to go on.)")
 ARTIFACT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.html?$")
 
 PROMPT = mcp_server.INSTRUCTIONS + """
@@ -75,7 +78,7 @@ def work_dirs(base_dir):
 
 
 class Settings:
-    """configs/_claude.json: {"model": ..., "code": true/false, "path": ...}."""
+    """configs/_claude.json: {"model": ..., "code": true/false, "auto_hours": 0-48, "path": ...}."""
 
     def __init__(self, path):
         self.path = path
@@ -96,18 +99,35 @@ class Settings:
     def code(self):
         return self._read().get("code", True) is not False
 
+    def auto_hours(self):
+        """How long Claude goes on by itself after the step limit of a message (0 = stop and wait for 'continue')."""
+        try:
+            hours = float(self._read().get("auto_hours", AUTO_HOURS))
+        except (TypeError, ValueError):
+            return AUTO_HOURS
+        return min(max(hours, 0.0), 48.0)
+
     def program(self):
         return find_claude(self._read().get("path", ""))
 
-    def save(self, model=None, code=None):
+    def save(self, model=None, code=None, auto_hours=None):
         if model is not None and model not in MODELS:
             raise ValueError("Unknown model.")
+        if auto_hours is not None:
+            try:
+                auto_hours = float(auto_hours)
+            except (TypeError, ValueError):
+                raise ValueError("Hours must be a number.") from None
+            if not 0 <= auto_hours <= 48:
+                raise ValueError("Hours must be between 0 and 48.")
         with self.lock:
             data = self._read()
             if model is not None:
                 data["model"] = model
             if code is not None:
                 data["code"] = bool(code)
+            if auto_hours is not None:
+                data["auto_hours"] = auto_hours
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             with open(self.path, "w", encoding="utf-8") as f:
                 json.dump(data, f)
@@ -129,7 +149,7 @@ class Probe:
     def status(self, force=False):
         now = time.time()
         if not force and self.cache[1] is not None and now - self.cache[0] < 20:
-            return {**self.cache[1], "model": self.settings.model(), "code": self.settings.code()}
+            return {**self.cache[1], **self._settings()}
         cmd = self.command()
         out = {"installed": bool(cmd), "logged_in": False, "account": "", "models": MODELS}
         if cmd:
@@ -141,7 +161,10 @@ class Probe:
             except (OSError, ValueError, subprocess.SubprocessError):
                 pass
         self.cache = (now, out)
-        return {**out, "model": self.settings.model(), "code": self.settings.code()}
+        return {**out, **self._settings()}
+
+    def _settings(self):
+        return {"model": self.settings.model(), "code": self.settings.code(), "auto_hours": self.settings.auto_hours()}
 
 
 def _text_of(content):
@@ -164,9 +187,9 @@ class Chat:
     """One conversation (a person + a dataset). `claude -p` runs on its own thread; the page polls `events`.
     The events and the Claude Code session id are kept in a file, so the chat is still there after a restart."""
 
-    def __init__(self, probe, settings, base_dir, url, token, system, state_file=None):
+    def __init__(self, probe, settings, base_dir, url, token, system, state_file=None, renew=None):
         self.probe, self.settings, self.base_dir, self.url, self.token, self.system = probe, settings, base_dir, url, token, system
-        self.state_file = state_file
+        self.state_file, self.renew = state_file, renew       # renew(old token) -> a new one (a token lives 12 hours)
         self.session, self.started = str(uuid.uuid4()), False
         self.events, self.base = [], 0
         self.running, self.stop_flag, self.proc = False, False, None
@@ -272,6 +295,33 @@ class Chat:
         return cmd
 
     def _run(self, text):
+        """One message of the person. When Claude stops at the step limit, it is sent CONTINUE by itself (same session)
+        until it ends, the person presses Stop, or `auto_hours` have passed since the message."""
+        began, rounds = time.time(), 1
+        try:
+            while self._round(text) == "max_turns" and not self.stop_flag:
+                hours = self.settings.auto_hours()
+                if not hours:
+                    self.add("note", text=f"Paused after {MAX_TURNS} steps. Say 'continue' to go on.")
+                    break
+                if time.time() - began >= hours * 3600:
+                    self.add("note", text=f"Paused: Claude has worked {hours:g} hours since your message (the limit is in "
+                                          "the Claude Code settings). Say 'continue' to go on.")
+                    break
+                rounds += 1
+                self.add("note", text=f"{MAX_TURNS} steps done: going on by itself (round {rounds}).")
+                self._save()
+                text = CONTINUE
+            if self.stop_flag and (not self.events or self.events[-1].get("text") != "Stopped."):
+                self.add("note", text="Stopped.")
+        finally:
+            with self.lock:
+                self.running = False
+            self._save()
+
+    def _round(self, text):
+        """One `claude -p`. Returns "max_turns" when it stopped at the step limit."""
+        outcome = None
         private = os.path.join(self.base_dir, "temp", "claude-chat")          # the token file: outside Claude's working folder
         work, artifacts = work_dirs(self.base_dir)
         os.makedirs(private, exist_ok=True)
@@ -283,6 +333,8 @@ class Chat:
             if not self.probe.command():
                 self.add("error", text="Claude Code is not installed on this server. Install it there and sign in once (run `claude` in a terminal on the server).")
                 return
+            if self.renew:
+                self.token = self.renew(self.token)
             fd = os.open(mcp_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)      # the token: readable by this user only
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump({"mcpServers": {"jelibox": {
@@ -294,6 +346,8 @@ class Chat:
                 self.proc = subprocess.Popen(
                     command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, cwd=work,
                     text=True, encoding="utf-8", errors="replace", **_flags())
+                if self.stop_flag:                                    # Stop pressed while this round was starting
+                    self.proc.terminate()
                 try:
                     self.proc.stdin.write(text)                       # the message goes in on stdin: it can never be taken for an option
                     self.proc.stdin.close()
@@ -306,6 +360,8 @@ class Chat:
                 self.proc.stdout.close()
             if self.stop_flag:
                 self.add("note", text="Stopped.")
+            elif result is not None and result.get("max_turns"):
+                outcome = "max_turns"
             elif result is None or (code != 0 and not result.get("ok")):
                 self.add("error", text=self._failure(err_file, code))
             for item in list_artifacts(self.base_dir):                     # what Claude made for the person to look at
@@ -320,9 +376,7 @@ class Chat:
                     os.remove(path)
                 except OSError:
                     pass
-            with self.lock:
-                self.running = False
-            self._save()
+        return outcome
 
     @staticmethod
     def _failure(err_file, code):
@@ -378,10 +432,10 @@ class Chat:
                 self.usage["input"] += (use.get("input_tokens") or 0) + (use.get("cache_creation_input_tokens") or 0)
                 self.usage["output"] += use.get("output_tokens") or 0
                 self.usage["cache_read"] += use.get("cache_read_input_tokens") or 0
+            if data.get("subtype") == "error_max_turns":                # the step limit, not an error (Claude Code marks it is_error)
+                return {"ok": True, "max_turns": True}
             if data.get("is_error"):
                 self.add("error", text=str(data.get("result") or "Claude Code reported an error."))
-            elif data.get("subtype") == "error_max_turns":
-                self.add("note", text=f"Paused after {MAX_TURNS} steps. Say 'continue' to go on.")
             return {"ok": not data.get("is_error")}
         return None
 
@@ -404,10 +458,14 @@ class Chats:
         with self.lock:
             chat = self.items.get(ident)
             if chat is None:
-                token = self.tokens.internal(f"Claude Code for {user['name']}", [ws.name])
-                chat = Chat(self.probe, self.settings, self.base_dir, url, token,
+                name, workspaces = f"Claude Code for {user['name']}", [ws.name]
+
+                def renew(old, name=name, workspaces=workspaces):
+                    self.tokens.forget(old)
+                    return self.tokens.internal(name, workspaces)
+                chat = Chat(self.probe, self.settings, self.base_dir, url, self.tokens.internal(name, workspaces),
                             PROMPT.format(dataset=ws.instance, workspace=ws.name),
-                            self.state_file(ident))
+                            self.state_file(ident), renew)
                 self.items[ident] = chat
             chat.url = url
             return chat

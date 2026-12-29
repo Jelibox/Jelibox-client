@@ -34,8 +34,13 @@ if os.environ.get("FAKE_SLEEP"):
 if os.environ.get("FAKE_STDERR"):
     sys.stderr.write(os.environ["FAKE_STDERR"])
 with open(os.environ["FAKE_LINES"], encoding="utf-8") as f:
-    for line in json.load(f):
-        print(json.dumps(line), flush=True)
+    lines = json.load(f)
+if isinstance(lines, dict):                     # {"rounds": [lines of call 1, call 2, ...]}; the last one repeats
+    with open(os.environ["FAKE_LOG"], encoding="utf-8") as f:
+        n = sum(1 for _ in f)
+    lines = lines["rounds"][min(n, len(lines["rounds"])) - 1]
+for line in lines:
+    print(json.dumps(line), flush=True)
 sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 '''
 
@@ -288,6 +293,78 @@ class RunTests(ChatBase):
             view = self.wait(10)
         self.assertLess(time.time() - started, 8)
         self.assertEqual(view["events"][-1]["text"], "Stopped.")
+
+
+
+MAX_TURNS = {"type": "result", "subtype": "error_max_turns", "is_error": True, "usage": USAGE}
+
+
+class AutoContinueTests(ChatBase):
+    """One message is cut into rounds of MAX_TURNS steps; Claude goes on by itself for auto_hours (the 13 Dec bug: the
+    step limit showed as "Claude Code reported an error / exit 1" and the work waited for the person)."""
+
+    def token_of(self, call):
+        return json.loads(call["mcp"])["mcpServers"]["jelibox"]["env"]["JELIBOX_TOKEN"]
+
+    def test_the_step_limit_goes_on_by_itself_in_the_same_session_with_a_fresh_token(self):
+        self.set_lines({"rounds": [[uses("save_annotations", dataset=INSTANCE, run="r", name="a.png", bboxes=[]), MAX_TURNS],
+                                   [says("half"), MAX_TURNS], [says("All done."), done()]]})
+        with mock.patch.dict(os.environ, {"FAKE_EXIT": "1"}):                   # Claude Code exits 1 at the step limit
+            view = self.say("annotate all")
+        first, second, third = self.calls()
+        self.assertEqual(first["stdin"], "annotate all")
+        self.assertIn("Continue the task", second["stdin"])
+        session = first["args"][first["args"].index("--session-id") + 1]
+        self.assertEqual(third["args"][third["args"].index("--resume") + 1], session)
+        kinds = [e["kind"] for e in view["events"]]
+        self.assertNotIn("error", kinds)
+        notes = [e["text"] for e in view["events"] if e["kind"] == "note"]
+        self.assertEqual(len(notes), 2)
+        self.assertIn("round 3", notes[1])
+        self.assertEqual(view["events"][-1]["text"], "All done.")
+        tokens = [self.token_of(c) for c in (first, second, third)]
+        self.assertEqual(len(set(tokens)), 3)                                   # a new token every round ...
+        self.assertIsNone(self.chats.tokens.verify(tokens[0]))       # ... and the old one no longer works
+        self.assertIsNotNone(self.chats.tokens.verify(tokens[2]))
+
+    def test_zero_hours_pauses_after_one_round_like_before(self):
+        self.assertEqual(self.client.put("/api/claude", json={"auto_hours": 0}, headers=H).status_code, 200)
+        self.set_lines([MAX_TURNS])
+        view = self.say("go")
+        self.assertEqual(len(self.calls()), 1)
+        self.assertIn("Paused after 60 steps", view["events"][-1]["text"])
+
+    def test_it_stops_going_on_after_the_hours_since_the_message(self):
+        self.client.put("/api/claude", json={"auto_hours": 0.0002}, headers=H)          # 0.72 s
+        self.set_lines([MAX_TURNS])
+        with mock.patch.dict(os.environ, {"FAKE_SLEEP": "0.4"}):
+            view = self.say("go")
+        self.assertLessEqual(len(self.calls()), 3)
+        self.assertIn("Paused: Claude has worked", view["events"][-1]["text"])
+
+    def test_stop_ends_the_rounds(self):
+        self.set_lines([MAX_TURNS])
+        with mock.patch.dict(os.environ, {"FAKE_SLEEP": "0.3"}):
+            self.client.post(f"{self.base}/chat/send", json={"text": "go"}, headers=H)
+            for _ in range(200):
+                if len(self.calls()) >= 2:
+                    break
+                time.sleep(0.05)
+            self.client.post(f"{self.base}/chat/stop", headers=H)
+            view = self.wait(10)
+            count = len(self.calls())
+            time.sleep(0.8)
+        self.assertEqual(len(self.calls()), count)
+        self.assertEqual(view["events"][-1]["text"], "Stopped.")
+
+    def test_only_an_administrator_sets_the_hours_and_they_are_checked(self):
+        self.assertEqual(self.client.get("/api/claude").json()["auto_hours"], 8)
+        for bad in (-1, 49, "x"):
+            self.assertEqual(self.client.put("/api/claude", json={"auto_hours": bad}, headers=H).status_code, 400, bad)
+        self.assertEqual(self.client.put("/api/claude", json={"auto_hours": 2.5}, headers=H).status_code, 200)
+        self.assertEqual(self.client.get("/api/claude").json()["auto_hours"], 2.5)
+        with open(os.path.join(self.tmp, "configs", "_claude.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["auto_hours"], 2.5)
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ export async function claudeSettings(done) {
     const s = await api('claude' + (recheck ? '?recheck=1' : ''));
     const model = h('select', {}, Object.entries(s.models).map(([id, name]) => h('option', { value: id, selected: id === s.model }, name)));
     const code = h('input', { type: 'checkbox', checked: s.code });
+    const auto = h('input', { type: 'number', min: 0, max: 48, step: 0.5, value: s.auto_hours, style: 'width:90px' });
     const ready = s.installed && s.logged_in;
     box.replaceChildren(
       h('p', {}, ready ? `Claude Code is ready on this server${s.account ? ' (' + s.account + ')' : ''}.`
@@ -33,11 +34,13 @@ export async function claudeSettings(done) {
       ready ? null : h('p', { class: 'muted' }, SETUP),
       h('p', { class: 'muted' }, 'The chat uses the Claude account that is signed in to Claude Code on the server, so it counts against that subscription. Everyone who is signed in to this Jelibox can use it. What you type and the pictures Claude looks at are sent to Anthropic by Claude Code.'),
       h('label', {}, 'Model'), model,
+      h('label', {}, 'Keep working on its own (hours)'), auto,
+      h('p', { class: 'muted' }, 'One message is cut into rounds of 60 steps. After each round Claude goes on by itself until the work is done, you press Stop, or this many hours have passed since your message, so a long job can run while you are away. 0 = stop after every 60 steps and wait for "continue". Every round counts against the subscription.'),
       h('label', { class: 'check' }, code, ' Let Claude write and run code (Bash, files) in the folder temp/claude-work, and make pages to show you'),
       h('p', { class: 'muted' }, 'With this on, anyone signed in to Jelibox can have commands run on this server as the user that runs Jelibox: the folder is where Claude works, not a wall. Annotations still change only through reviewable runs because Claude is told so. Switch it off and Claude has only Jelibox\'s annotation tools.'),
       h('div', { class: 'row' },
         h('button', { class: 'btn primary', onclick: async () => {
-          try { await api('claude', 'PUT', { model: model.value, code: code.checked }); toast('Saved.'); close(); } catch (e) { toast(e.message); }
+          try { await api('claude', 'PUT', { model: model.value, code: code.checked, auto_hours: Number(auto.value) }); toast('Saved.'); close(); } catch (e) { toast(e.message); }
         } }, 'Save'),
         h('button', { class: 'btn', onclick: () => draw(true).catch((e) => toast(e.message)) }, 'Check again'),
         h('button', { class: 'btn', onclick: close }, 'Close')));

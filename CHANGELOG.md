@@ -9,6 +9,8 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
+## [4.1.1] - 2026-12-29
+
 ### Fixed
 
 - **A long job for Claude no longer stops every 60 steps.** One message was capped at 60 steps and then waited for you to say "continue", and the page showed this pause as "Claude Code reported an error / stopped (exit 1)". Claude now goes on by itself after each 60 steps until the work is done, you press **Stop**, or 8 hours have passed since your message, so you can leave a job of a thousand pictures running. An administrator changes the hours (0 = the old pause) under **Users and roles > Claude Code**. A session longer than 12 hours also no longer loses access to the Jelibox tools. Every round counts against the Claude subscription; restarting or updating the Jelibox server still stops the work.
@@ -401,7 +403,8 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 - The redundant top-right mode and "Text: ON" badges.
 - The neon "cyber terminal" look.
 
-[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v4.1.0...HEAD
+[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v4.1.1...HEAD
+[4.1.1]: https://github.com/Jelibox/Jelibox-client/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/Jelibox/Jelibox-client/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/Jelibox/Jelibox-client/compare/v3.2.0...v4.0.0
 [3.2.0]: https://github.com/Jelibox/Jelibox-client/compare/v3.1.0...v3.2.0

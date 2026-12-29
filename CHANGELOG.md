@@ -9,6 +9,8 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-29
+
 ### Added
 
 - **See how much of your Claude plan is used.** The Claude chat shows the share of the plan's current limit that is used next to the context size, `/usage` says it with the time it resets, and the **Claude Code** settings show it too. Claude Code reports it only while it works, so it is the state of Claude's last answer. The chat also says when the limit is near or reached.
@@ -411,7 +413,8 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 - The redundant top-right mode and "Text: ON" badges.
 - The neon "cyber terminal" look.
 
-[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v4.1.1...HEAD
+[Unreleased]: https://github.com/Jelibox/Jelibox-client/compare/v4.2.0...HEAD
+[4.2.0]: https://github.com/Jelibox/Jelibox-client/compare/v4.1.1...v4.2.0
 [4.1.1]: https://github.com/Jelibox/Jelibox-client/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/Jelibox/Jelibox-client/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/Jelibox/Jelibox-client/compare/v3.2.0...v4.0.0

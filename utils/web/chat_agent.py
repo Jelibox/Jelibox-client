@@ -133,6 +133,56 @@ class Settings:
                 json.dump(data, f)
 
 
+class PlanUsage:
+    """How much of the Claude plan's limit is used, as Claude Code last reported it (`rate_limit_event` in its
+    stream: status allowed / allowed_warning / rejected, utilization 0-1, resetsAt in epoch seconds). Claude Code
+    only says so while it works, so this is "as of the last message", kept in temp/claude-chat/plan-usage.json."""
+
+    def __init__(self, base_dir):
+        self.path = os.path.join(base_dir, "temp", "claude-chat", "plan-usage.json")
+        self.lock = threading.Lock()
+
+    def get(self):
+        try:
+            with open(self.path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def update(self, info):
+        """Keep a reported state; returns (before, after) so the chat can say when it crosses a warning."""
+        if not isinstance(info, dict) or info.get("status") not in ("allowed", "allowed_warning", "rejected"):
+            return None, None
+        after = {"status": info["status"], "seen": int(time.time())}
+        for key, name in (("utilization", "used"), ("resetsAt", "resets_at")):
+            value = info.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                after[name] = value
+        if isinstance(info.get("rateLimitType"), str):
+            after["window"] = info["rateLimitType"]
+        with self.lock:
+            before = self.get()
+            try:
+                os.makedirs(os.path.dirname(self.path), exist_ok=True)
+                tmp = self.path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(after, f)
+                os.replace(tmp, self.path)
+            except OSError:
+                pass
+        return before, after
+
+
+def plan_text(usage):
+    """One line about the plan for a note in the chat."""
+    used = f"{round(usage['used'] * 100)}% used" if "used" in usage else "most of it used"
+    when = time.strftime(" (resets %a %H:%M)", time.localtime(usage["resets_at"])) if usage.get("resets_at") else ""
+    if usage["status"] == "rejected":
+        return f"The Claude plan's limit is reached{when}. Claude cannot go on until it resets."
+    return f"The Claude plan's limit is nearly reached: {used}{when}."
+
+
 class Probe:
     """Is Claude Code installed here, and signed in? (`claude auth status`, asked at most every 20 seconds)"""
 
@@ -187,9 +237,10 @@ class Chat:
     """One conversation (a person + a dataset). `claude -p` runs on its own thread; the page polls `events`.
     The events and the Claude Code session id are kept in a file, so the chat is still there after a restart."""
 
-    def __init__(self, probe, settings, base_dir, url, token, system, state_file=None, renew=None):
+    def __init__(self, probe, settings, base_dir, url, token, system, state_file=None, renew=None, plan=None):
         self.probe, self.settings, self.base_dir, self.url, self.token, self.system = probe, settings, base_dir, url, token, system
         self.state_file, self.renew = state_file, renew       # renew(old token) -> a new one (a token lives 12 hours)
+        self.plan = plan                                        # PlanUsage, shared by every chat (one Claude account)
         self.session, self.started = str(uuid.uuid4()), False
         self.events, self.base = [], 0
         self.running, self.stop_flag, self.proc = False, False, None
@@ -237,7 +288,7 @@ class Chat:
             start = max(0, since - self.base)
             return {"events": self.events[start:], "next": self.base + len(self.events), "running": self.running,
                     "usage": dict(self.usage), "context": self.context, "model": self.model or self.settings.model(),
-                    "code": self.settings.code()}
+                    "code": self.settings.code(), "plan": self.plan.get() if self.plan else None}
 
     # -- control
     def send(self, text):
@@ -426,6 +477,10 @@ class Chat:
                 self.context = after or self.context
                 how = "automatically" if meta.get("trigger") == "auto" else "as asked"
                 self.add("note", text=f"Context compacted {how}" + (f": {before:,} to {after:,} tokens." if before and after else "."))
+        elif kind == "rate_limit_event" and self.plan:
+            before, after = self.plan.update(data.get("rate_limit_info"))
+            if after and after["status"] != "allowed" and (before or {}).get("status") != after["status"]:
+                self.add("note", text=plan_text(after))
         elif kind == "result":
             use = data.get("usage") or {}
             with self.lock:
@@ -446,6 +501,7 @@ class Chats:
     def __init__(self, settings, tokens, base_dir, probe=None):
         self.settings, self.tokens, self.base_dir = settings, tokens, base_dir
         self.probe = probe or Probe(settings)
+        self.plan = PlanUsage(base_dir)
         self.items = {}
         self.lock = threading.Lock()
 
@@ -465,7 +521,7 @@ class Chats:
                     return self.tokens.internal(name, workspaces)
                 chat = Chat(self.probe, self.settings, self.base_dir, url, self.tokens.internal(name, workspaces),
                             PROMPT.format(dataset=ws.instance, workspace=ws.name),
-                            self.state_file(ident), renew)
+                            self.state_file(ident), renew, self.plan)
                 self.items[ident] = chat
             chat.url = url
             return chat

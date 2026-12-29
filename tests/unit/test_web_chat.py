@@ -367,5 +367,50 @@ class AutoContinueTests(ChatBase):
             self.assertEqual(json.load(f)["auto_hours"], 2.5)
 
 
+
+def limit(status, used=None, resets=None):
+    info = {"status": status}
+    if used is not None:
+        info["utilization"] = used
+    if resets is not None:
+        info["resetsAt"] = resets
+    return {"type": "rate_limit_event", "rate_limit_info": info, "uuid": "u", "session_id": "s"}
+
+
+class PlanUsageTests(ChatBase):
+    """The plan's limit as Claude Code reports it in its stream (rate_limit_event), shown in the chat and settings."""
+
+    def test_nothing_is_known_before_claude_answered(self):
+        self.assertIsNone(self.client.get("/api/claude").json()["plan"])
+        self.assertIsNone(self.client.get(f"{self.base}/chat").json()["plan"])
+
+    def test_the_last_reported_usage_is_kept_for_every_chat_and_the_settings(self):
+        self.set_lines([limit("allowed", 0.42, 1798600000), says("ok"), done()])
+        view = self.say("hi")
+        self.assertEqual({k: view["plan"][k] for k in ("status", "used", "resets_at")},
+                         {"status": "allowed", "used": 0.42, "resets_at": 1798600000})
+        self.assertEqual([e["kind"] for e in view["events"]], ["user", "claude"])          # no note while all is well
+        self.assertEqual(self.client.get("/api/claude").json()["plan"]["used"], 0.42)
+        with open(os.path.join(self.tmp, "temp", "claude-chat", "plan-usage.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["status"], "allowed")
+
+    def test_a_warning_and_the_limit_are_said_once_in_the_chat(self):
+        self.set_lines([limit("allowed_warning", 0.91), limit("allowed_warning", 0.92), says("ok"), done()])
+        notes = [e["text"] for e in self.say("hi")["events"] if e["kind"] == "note"]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("91% used", notes[0])
+        self.set_lines([limit("rejected", 1.0, 1798600000),
+                        {"type": "result", "subtype": "success", "is_error": True, "result": "Usage limit reached", "usage": {}}])
+        events = self.say("again")["events"]
+        self.assertTrue(any(e["kind"] == "note" and "limit is reached" in e["text"] for e in events))
+        self.assertEqual(len(self.calls()), 2)                                  # a limit is never retried by itself
+        self.assertEqual(self.client.get("/api/claude").json()["plan"]["status"], "rejected")
+
+    def test_a_malformed_event_is_ignored(self):
+        self.set_lines([{"type": "rate_limit_event", "rate_limit_info": {"status": "weird"}},
+                        {"type": "rate_limit_event", "rate_limit_info": "x"}, says("ok"), done()])
+        self.assertIsNone(self.say("hi")["plan"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -38,7 +38,8 @@ def routes(guard, base_dir, chats):
                 await run_in_threadpool(settings.save, data.get("model"), data.get("code"), data.get("auto_hours"))
             except ValueError as exc:
                 return fail(str(exc))
-        return JSONResponse(await run_in_threadpool(probe.status, request.query_params.get("recheck") == "1" or request.method == "PUT"))
+        state = await run_in_threadpool(probe.status, request.query_params.get("recheck") == "1" or request.method == "PUT")
+        return JSONResponse({**state, "plan": await run_in_threadpool(chats.plan.get)})
 
     async def chat_of(request, ready=False):
         user, error = guard(request)

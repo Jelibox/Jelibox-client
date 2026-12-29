@@ -9,6 +9,14 @@ Add a line under **[Unreleased]** in every pull request that a user would notice
 
 ## [Unreleased]
 
+### Added
+
+- **See how much of your Claude plan is used.** The Claude chat shows the share of the plan's current limit that is used next to the context size, `/usage` says it with the time it resets, and the **Claude Code** settings show it too. Claude Code reports it only while it works, so it is the state of Claude's last answer. The chat also says when the limit is near or reached.
+
+### Fixed
+
+- A stray "null" no longer shows in the **Claude Code** settings when Claude Code is ready.
+
 ## [4.1.1] - 2026-12-29
 
 ### Fixed

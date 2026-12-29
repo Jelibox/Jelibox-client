@@ -13,6 +13,7 @@ const COMMANDS = [
   ['/clear', 'Start a new chat'],
   ['/model', 'Model of this chat: /model sonnet, opus, haiku or default'],
   ['/artifacts', 'The pages Claude made for you'],
+  ['/usage', 'How much of the Claude plan\'s limit is used (as of Claude\'s last answer)'],
   ['/help', 'List these commands'],
 ];
 
@@ -31,8 +32,9 @@ export async function claudeSettings(done) {
     box.replaceChildren(
       h('p', {}, ready ? `Claude Code is ready on this server${s.account ? ' (' + s.account + ')' : ''}.`
         : !s.installed ? 'Claude Code is not installed on this server.' : 'Claude Code is installed but not signed in on this server.'),
-      ready ? null : h('p', { class: 'muted' }, SETUP),
+      ...(ready ? [] : [h('p', { class: 'muted' }, SETUP)]),
       h('p', { class: 'muted' }, 'The chat uses the Claude account that is signed in to Claude Code on the server, so it counts against that subscription. Everyone who is signed in to this Jelibox can use it. What you type and the pictures Claude looks at are sent to Anthropic by Claude Code.'),
+      h('p', {}, planLine(s.plan)),
       h('label', {}, 'Model'), model,
       h('label', {}, 'Keep working on its own (hours)'), auto,
       h('p', { class: 'muted' }, 'One message is cut into rounds of 60 steps. After each round Claude goes on by itself until the work is done, you press Stop, or this many hours have passed since your message, so a long job can run while you are away. 0 = stop after every 60 steps and wait for "continue". Every round counts against the subscription.'),
@@ -68,6 +70,18 @@ async function artifactList() {
   box.append(h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => overlay.remove() }, 'Close')));
 }
 
+// the plan's limit as Claude Code last reported it (only while it works, so never live)
+export function planLine(p) {
+  if (!p) return 'No plan usage seen yet: it shows after Claude\'s next answer.';
+  const used = p.used != null ? `${Math.round(p.used * 100)}% of the limit used` : p.status === 'allowed' ? 'within the limit' : 'near the limit';
+  const at = (s) => new Date(s * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  return `Claude plan: ${p.status === 'rejected' ? 'limit reached' : used}` + (p.resets_at ? `, resets ${at(p.resets_at)}` : '') + ` (as of ${at(p.seen)})`;
+}
+function planShort(p) {
+  if (!p || (p.used == null && p.status === 'allowed')) return '';
+  return 'plan ' + (p.status === 'rejected' ? 'limit reached' : p.used != null ? Math.round(p.used * 100) + '%' : 'near limit');
+}
+
 const k = (n) => n >= 10000 ? Math.round(n / 1000) + 'k' : n.toLocaleString();
 
 // ------------------------------------------------------------------ the chat (in the editor)
@@ -97,7 +111,7 @@ export async function openChat(ed) {
       h('button', { class: 'btn small', onclick: () => close() }, 'Close'))),
     h('p', { class: 'muted chat-note' }, 'Annotations change only through a run: check it under Claude > Claude\'s runs, accept it or put it back. Text and pictures go to Anthropic through Claude Code. Chats are kept; Claude Code compacts long ones by itself.')), true);
   overlay.firstChild.classList.add('wide');
-  let next = 0, timer = null, closed = false, lastTool = 0, running = false;
+  let next = 0, timer = null, closed = false, lastTool = 0, running = false, plan = null;
 
   function close() { closed = true; clearTimeout(timer); overlay.remove(); ed.agentChanged(); }
   const note = (text) => { log.append(h('div', { class: 'chat-msg note' }, text)); log.scrollTop = log.scrollHeight; };
@@ -123,7 +137,9 @@ export async function openChat(ed) {
     running = view.running;
     stop.hidden = !view.running; send.disabled = view.running;
     const u = view.usage, model = view.model ? ` · ${view.model}` : '';
-    usage.textContent = view.context ? `context ${k(view.context)} tokens${model}` : (u.input || u.output) ? `${k(u.input + u.cache_read)} in / ${k(u.output)} out${model}` : '';
+    usage.textContent = [view.context ? `context ${k(view.context)} tokens${model}` : (u.input || u.output) ? `${k(u.input + u.cache_read)} in / ${k(u.output)} out${model}` : '', planShort(view.plan)].filter(Boolean).join(' · ');
+    usage.title = planLine(view.plan);
+    plan = view.plan;
     return view.running;
   }
 
@@ -142,6 +158,7 @@ export async function openChat(ed) {
     try {
       if (cmd === '/help') { note(COMMANDS.map(([c, d]) => `${c}  ${d}`).join('\n')); return; }
       if (cmd === '/artifacts') { await artifactList(); return; }
+      if (cmd === '/usage') { note(planLine(plan)); return; }
       if (cmd === '/clear') { await api(base + '/reset', 'POST'); log.replaceChildren(); next = 0; poll(); return; }
       if (cmd === '/model') { await api(base + '/model', 'POST', { model: arg }); poll(); return; }
       if (cmd === '/compact') { await api(base + '/send', 'POST', { text: arg ? `/compact ${arg}` : '/compact' }); clearTimeout(timer); poll(); return; }
